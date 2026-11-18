@@ -110,6 +110,8 @@ export type Ride = {
   // Code and agy update themselves, so a behavior change can be matched to the
   // release that brought it.
   cliVersion?: string
+  model?: string
+  effort?: string
   // Absent while the ride is open. Stamped by closeRide when the run finishes.
   endedAt?: string
   outcome?: 'done' | 'interrupted' | 'error'

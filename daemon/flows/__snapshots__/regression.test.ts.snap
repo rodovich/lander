@@ -97,8 +97,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -241,8 +243,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -381,8 +385,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -561,6 +567,7 @@ GIT-SNAPSHOT-STUB
     },
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "error": {
           "exitCode": 1,
@@ -568,6 +575,7 @@ GIT-SNAPSHOT-STUB
 [claude-code:unrecognized_model] {}",
         },
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "error",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -723,8 +731,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -874,8 +884,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -1074,8 +1086,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -1254,8 +1268,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -1382,8 +1398,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -1525,8 +1543,10 @@ Note: your previous turn ended in sub/dir. Depending how you moved there, that l
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -1666,8 +1686,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -1829,8 +1851,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -2007,8 +2031,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -2188,11 +2214,13 @@ GIT-SNAPSHOT-STUB
     },
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "error": {
           "exitCode": 1,
         },
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "error",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -2324,8 +2352,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -2469,8 +2499,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -2613,8 +2645,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -2754,8 +2788,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-2",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -2907,8 +2943,10 @@ b.ts",
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -3103,8 +3141,10 @@ b.md",
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -3333,8 +3373,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -3525,8 +3567,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -3658,8 +3702,10 @@ exports[`claude transcript regressions > unchanged turn context is not re-sent 1
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
       },
@@ -3821,8 +3867,10 @@ GIT-SNAPSHOT-STUB
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
+        "model": "claude-opus-4-8",
         "outcome": "done",
         "startedAt": "2026-01-01T00:00:00.000Z",
         "usage": {
@@ -4000,6 +4048,7 @@ You have a ride scheduled for 3:00:00 PM. Calling \`lander ride\` replaces the s
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
         "outcome": "done",
@@ -4103,6 +4152,7 @@ do the thing",
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
         "outcome": "done",
@@ -4218,6 +4268,7 @@ b.ts",
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
         "outcome": "done",
@@ -4350,7 +4401,7 @@ upstream blew up",
           "options": [
             {
               "id": "retry-now",
-              "label": "Resend",
+              "label": "Try again",
             },
             {
               "id": "relaunch-retry",
@@ -4384,11 +4435,12 @@ upstream blew up",
       },
     ],
     "retry": {
-      "committed": false,
+      "committed": true,
       "prompts": [],
     },
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "error": {
           "exitCode": 1,
@@ -4493,6 +4545,7 @@ do the thing",
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
         "outcome": "done",
@@ -4628,6 +4681,7 @@ do the thing",
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
         "outcome": "done",
@@ -4759,6 +4813,7 @@ To view an image, open its local path with your image-viewing tool:
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
         "outcome": "done",
@@ -4865,6 +4920,7 @@ do the thing",
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-9",
         "outcome": "done",
@@ -5028,6 +5084,7 @@ model refused",
     },
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "error": {
           "exitCode": 1,
@@ -5144,6 +5201,7 @@ do the thing",
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
         "outcome": "done",
@@ -5257,6 +5315,7 @@ To view an image, open its local path with your image-viewing tool:
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
         "outcome": "done",
@@ -5363,6 +5422,7 @@ do the thing",
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
         "outcome": "done",
@@ -5471,6 +5531,7 @@ You were landed when this message arrived; the message changed your status to ri
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
         "outcome": "done",
@@ -5575,6 +5636,7 @@ do the thing",
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-2",
         "outcome": "done",
@@ -5679,7 +5741,7 @@ model refused",
           "options": [
             {
               "id": "retry-now",
-              "label": "Resend",
+              "label": "Try again",
             },
             {
               "id": "relaunch-retry",
@@ -5713,11 +5775,12 @@ model refused",
       },
     ],
     "retry": {
-      "committed": false,
+      "committed": true,
       "prompts": [],
     },
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "error": {
           "exitCode": 1,
@@ -5825,6 +5888,7 @@ do the thing",
     ],
     "rides": [
       {
+        "committed": true,
         "endedAt": "2026-01-01T00:00:00.000Z",
         "id": "ride-1",
         "outcome": "done",

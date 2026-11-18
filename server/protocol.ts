@@ -606,6 +606,7 @@ export type UpdateMessage = {
   // Whether this batch moved usage; the server stores `usage` only when set.
   usageChanged: boolean
   drivingModel?: string
+  reasoningEffort?: string
   // The agent CLI's version, as the flow learned it this run.
   cliVersion?: string
   rateLimitResetsAt?: string

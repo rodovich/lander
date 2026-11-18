@@ -189,6 +189,7 @@ export type EmitToolOpts = {
 export type MeterOpts = {
   usage?: Usage
   drivingModel?: string
+  reasoningEffort?: string
   cliVersion?: string
   rateLimitResetsAt?: string
 }
@@ -207,14 +208,8 @@ export type CtxEmit = {
   // in the timeline. `message(text, { final: true })` is the other case: text
   // that is both a step and the reply.
   reply(text: string): void
-  // The accumulator outputs, merged onto the NEXT flushed update. The flow owns
-  // the accumulation (addUsage + the per-inference dedupe) and reports the
-  // running total; `usageChanged` is set on a flush iff `usage` was supplied
-  // since the last one. `drivingModel`, `cliVersion` and `rateLimitResetsAt` LATCH — once
-  // given they ride every later flush, because the server's resume seq-dedupe
-  // skips already-applied updates and a one-shot value on a skipped seq would be
-  // unrecoverable after a restart (losing, say, the scheduled-retry timestamp).
   meter(opts: MeterOpts): void
+  flush(): void
   // The agent's turn has ended but its process is waiting on background work,
   // which the flow expects the CLI to stop by `until` (epoch ms); null when
   // nothing with a known limit is pending. Unlike the batched outputs, it goes
@@ -482,8 +477,9 @@ export function createCtxRuntime(
   let blockedIds: string[] = []
   let usageChanged = false
   let liveUsage: Usage | undefined
-  // Latched for the lifetime of the run — see CtxEmit.meter.
   let drivingModel: string | undefined
+  let reasoningEffort: string | undefined
+  let modelChanged = false
   let cliVersion: string | undefined
   let rateLimitResetsAt: string | undefined
   let committed = false
@@ -498,6 +494,7 @@ export function createCtxRuntime(
       finalText === undefined &&
       !blockedIds.length &&
       !usageChanged &&
+      !modelChanged &&
       !committedChanged
     )
       return
@@ -509,6 +506,7 @@ export function createCtxRuntime(
       usage: usageChanged ? liveUsage : undefined,
       usageChanged,
       drivingModel,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
       ...(cliVersion ? { cliVersion } : {}),
       rateLimitResetsAt,
       ...(committed ? { committed: true as const } : {}),
@@ -517,6 +515,7 @@ export function createCtxRuntime(
     finalText = undefined
     blockedIds = []
     usageChanged = false
+    modelChanged = false
     committedChanged = false
   }
 
@@ -791,15 +790,23 @@ export function createCtxRuntime(
     reply(text) {
       finalText = text
     },
-    meter({ usage, drivingModel: model, cliVersion: version, rateLimitResetsAt: resets }) {
+    meter({ usage, drivingModel: model, reasoningEffort: effort, cliVersion: version, rateLimitResetsAt: resets }) {
       if (usage) {
         liveUsage = usage
         usageChanged = true
       }
-      if (model) drivingModel = model
+      if (model && model !== drivingModel) {
+        drivingModel = model
+        modelChanged = true
+      }
+      if (effort && effort !== reasoningEffort) {
+        reasoningEffort = effort
+        modelChanged = true
+      }
       if (version) cliVersion = version
       if (resets) rateLimitResetsAt = resets
     },
+    flush,
     waiting(until) {
       if (until === waitingUntil) return
       waitingUntil = until
@@ -951,9 +958,7 @@ export function createCtxRuntime(
     if (!api) throw new Error('ctx: LANDER_API is unset; no server to call')
     // BOTH buffers, before every call. This is correctness, not hygiene.
     //
-    // ctx.emit and ctx.state batch lazily — the only mid-turn flush is a
-    // ctx.spawn drain — while an orchestration call mutates the task
-    // IMMEDIATELY. A flow in an ask-only phase never spawns a child, so without
+    // A flow in an ask-only phase never spawns a child, so without
     // this an interrupt after (say) ctx.wedge leaves the user looking at a
     // wedge with buttons above an EMPTY ride, and the flow's phase write lost.
     // The emission loss is the worse of the two: re-entry lands in the next

@@ -12,7 +12,9 @@ import {
   type CodexFlowDeps,
 } from './codex'
 import { buildManifestBlock } from '../attachments'
-import { captureDriverTurn, driveFlow, type DriverTurnFixture } from './testCtx'
+import { captureDriverTurn, driveFlow, goldenInput, recordingSpawn, settle, type DriverTurnFixture } from './testCtx'
+import { createCtxRuntime } from './ctx'
+import type { HostEvent } from '../host-protocol'
 
 const TASK_PROMPT_TEMPLATE = 'Task prompt.'
 function codexFlow(overrides: Partial<CodexFlowDeps> = {}) {
@@ -404,7 +406,52 @@ describe('Codex flow launch', () => {
     expect(launch.events.filter((e) => e.kind === 'state-patch')).toEqual([])
   })
 
-  it('stamps the turn’s usage with the model and effort its thread ran with', async () => {
+  it('publishes model and effort while Codex is idle after turn.started', async () => {
+    const events: HostEvent[] = []
+    const { calls, spawn } = recordingSpawn()
+    const runtime = createCtxRuntime(goldenInput({ name: 'settings', chunks: [] }), {
+      emit: (event) => events.push(event),
+      spawn,
+    })
+    const threads: string[] = []
+    const model = { model: 'gpt-6-astra', effort: 'low' }
+    let resolveSettings!: (settings: typeof model) => void
+    const settings = new Promise<typeof model>((resolve) => { resolveSettings = resolve })
+    const turn = runtime.runTurn(codexFlow({
+      readThreadSettings: (threadId) => {
+        threads.push(threadId)
+        return settings
+      },
+    }))
+    await settle()
+    const child = calls[0].child
+    try {
+      child.stdout.emit('data', Buffer.from(
+        '{"type":"thread.started","thread_id":"thread-1"}\n{"type":"turn.started"}\n',
+      ))
+      await settle()
+      expect(events.some((event) => event.kind === 'update' && event.committed)).toBe(true)
+      expect(threads).toEqual(['thread-1'])
+      resolveSettings(model)
+      await settle()
+      expect(events.at(-1)).toMatchObject({
+        kind: 'update',
+        drivingModel: 'gpt-6-astra',
+        reasoningEffort: 'low',
+        usageChanged: false,
+      })
+      child.stdout.emit('data', Buffer.from(
+        '{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":7}}\n',
+      ))
+    } finally {
+      resolveSettings(model)
+      child.emit('close', 0)
+      await turn
+    }
+    expect(threads).toEqual(['thread-1'])
+  })
+
+  it.each([2, 3])('publishes settings when lookup %i first finds the model', async (availableAt) => {
     const threads: string[] = []
     const { events } = await driveFlow(
       {
@@ -412,6 +459,9 @@ describe('Codex flow launch', () => {
         chunks: [[
           JSON.stringify({ type: 'thread.started', thread_id: 'thread-1' }),
           JSON.stringify({ type: 'turn.started' }),
+        ], [
+          JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'hello' } }),
+        ], [
           JSON.stringify({
             type: 'turn.completed',
             usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 7 },
@@ -421,16 +471,17 @@ describe('Codex flow launch', () => {
       codexFlow({
         readThreadSettings: async (threadId) => {
           threads.push(threadId)
+          if (threads.length < availableAt) return {}
           return { model: 'gpt-6-astra', effort: 'low' }
         },
       }),
     )
-    const update = events.filter((e) => e.kind === 'update' && e.usageChanged).at(-1)
-    expect(threads).toEqual(['thread-1'])
-    expect(update).toMatchObject({
-      drivingModel: 'gpt-6-astra',
-      usage: { input: 60, cacheRead: 40, output: 7, effort: 'low' },
-    })
+    expect(threads).toEqual(Array.from({ length: availableAt }, () => 'thread-1'))
+    const modelAt = events.findIndex((e) => e.kind === 'update' && e.drivingModel === 'gpt-6-astra')
+    const usageAt = events.findIndex((e) => e.kind === 'update' && e.usageChanged)
+    expect(modelAt).toBeGreaterThan(-1)
+    expect(usageAt).toBeGreaterThan(-1)
+    expect(modelAt < usageAt).toBe(availableAt === 2)
   })
 
   it('reads the 5-hour and weekly windows from the app-server’s rate limits', () => {

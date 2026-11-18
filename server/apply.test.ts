@@ -247,11 +247,22 @@ describe('applyUpdate', () => {
     expect(flow.map((f) => f.text)).toEqual(['answer'])
   })
 
-  it('records usage on the ride with the driving model overriding the resolved model', () => {
+  it('records model and effort without usage and preserves them on a usage update', () => {
     const t = task()
     const usage: Usage = { input: 1, output: 2, cacheRead: 3, cacheCreation: 4, model: 'sub-model' }
-    applyUpdate(t, update({ usage, usageChanged: true, drivingModel: 'main-model', cursor: 3 }))
-    expect(t.rides![0].usage).toEqual({ ...usage, model: 'main-model' })
+    const newer = '2026-01-01T01:00:00.000Z'
+    t.updatedAt = newer
+    applyUpdate(t, update({ drivingModel: 'main-model', reasoningEffort: 'high', cursor: 1 }))
+    expect(t.rides![0]).toMatchObject({ model: 'main-model', effort: 'high' })
+    expect(t.rides![0].usage).toBeUndefined()
+    expect(rideItems(t)).toHaveLength(0)
+    applyUpdate(t, update({ usage, usageChanged: true, cursor: 2 }))
+    expect(t.rides![0]).toMatchObject({
+      usage: { ...usage, model: 'main-model', effort: 'high' },
+      model: 'main-model',
+      effort: 'high',
+    })
+    expect(t.updatedAt).toBe(newer)
   })
 
   it('records the agent CLI version on the ride', () => {

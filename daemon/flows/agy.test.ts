@@ -454,12 +454,12 @@ it('accounts for per-turn token usage deltas and drivingModel across conversatio
   const afterFirst = applyEvents(goldenInput(firstTurn).start, firstDriven.events)
   expect(afterFirst).toMatchObject({
     rides: [{
+      model: 'gemini-3.1-pro',
       usage: {
         input: 1000,
         output: 80,
         cacheRead: 500,
         cacheCreation: 0,
-        model: 'gemini-3.1-pro',
       },
     }],
   })
@@ -482,12 +482,12 @@ it('accounts for per-turn token usage deltas and drivingModel across conversatio
   const afterSecond = applyEvents(goldenInput(secondTurn).start, secondDriven.events)
   expect(afterSecond).toMatchObject({
     rides: [{
+      model: 'gemini-3.1-pro',
       usage: {
         input: 400,
         output: 30,
         cacheRead: 1200,
         cacheCreation: 0,
-        model: 'gemini-3.1-pro',
       },
     }],
     flowState: {
@@ -831,20 +831,22 @@ it('dates a refusal logged before New Year in the year before', () => {
   }
 })
 
-it('records the model named in the debug log when the stream names none', async () => {
+it('reports the model from the debug log before token usage', async () => {
   const usage = { input_tokens: 100, output_tokens: 10 }
-  const line = (label: string) =>
-    `I1108 11:46:28.198640       1 model_config_manager.go:375] Propagating selected model override to backend: label="${label}"\n`
-  const rideUsage = async (lines: string[], log: string) => {
-    const g = fixture([lines])
-    const driven = await driveFlow(g, flow(undefined, log))
-    return (applyEvents(goldenInput(g).start, driven.events).rides as { usage: object }[])[0].usage
-  }
-
-  expect(await rideUsage([init('conv-m'), result({ usage })], line('Gemini 4 Argon (Medium)')))
-    .toMatchObject({ input: 100, output: 10, model: 'Gemini 4 Argon (Medium)' })
-  expect(await rideUsage([init('conv-m'), result({ usage })], ''))
-    .not.toHaveProperty('model')
+  const model = 'Gemini 4 Argon (Medium)'
+  const log = `I1108 11:46:28.198640       1 model_config_manager.go:375] Propagating selected model override to backend: label="${model}"\n`
+  const g = fixture([[init('conv-m')], [result({ usage })]])
+  const { events } = await driveFlow(g, flow(undefined, log))
+  expect(events.find((event) => event.kind === 'update')).toMatchObject({
+    drivingModel: model,
+    usageChanged: false,
+  })
+  expect(applyEvents(goldenInput(g).start, events)).toMatchObject({
+    rides: [{ model, usage: { input: 100, output: 10 } }],
+  })
+  const withoutLog = await driveFlow(g, flow())
+  expect(applyEvents(goldenInput(g).start, withoutLog.events).rides)
+    .toEqual([expect.not.objectContaining({ model: expect.anything() })])
 })
 
 it('records the installed agy version on the ride', async () => {

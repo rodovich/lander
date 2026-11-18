@@ -639,12 +639,9 @@ async function reduceAgy(
         ctx.state.set(['sessionId'], conversationId)
       }
     }
-    if (
-      envelope.event === 'init' &&
-      typeof envelope.init?.model === 'string' &&
-      envelope.init.model
-    ) {
-      ctx.emit.meter({ drivingModel: envelope.init.model })
+    if (envelope.event === 'init') {
+      const model = agyLogModel(readRunLog() ?? '') ?? envelope.init?.model
+      if (typeof model === 'string' && model) ctx.emit.meter({ drivingModel: model })
     } else if (envelope.event === 'step_update') {
       lastStepDone = event.state === 'DONE'
       if (typeof event.step_index === 'number')
@@ -756,8 +753,7 @@ async function reduceAgy(
   await collectStderr
   const log = readRunLog() ?? ''
   const loggedModel = agyLogModel(log)
-  // The server stamps the model onto a ride only in an update that carries usage.
-  if (loggedModel) ctx.emit.meter({ drivingModel: loggedModel, usage: liveUsage })
+  if (loggedModel) ctx.emit.meter({ drivingModel: loggedModel })
   // agy repeats any ERROR_MESSAGE step from the conversation's history in
   // every later result and in AGY_ERROR on stderr.
   const errorStep = agyErrorStep(stderr)

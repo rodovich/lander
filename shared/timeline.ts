@@ -99,6 +99,16 @@ export function openRide<R extends { endedAt?: string } = Ride>(task: {
   return undefined
 }
 
+export function rideModelSettings(ride?: Pick<Ride, 'model' | 'effort' | 'usage'>): {
+  model?: string
+  effort?: string
+} {
+  return {
+    model: ride?.model ?? ride?.usage?.model,
+    effort: ride?.effort ?? ride?.usage?.effort,
+  }
+}
+
 export function entryRide(entry: TimelineEntry): string | undefined {
   switch (entry.kind) {
     case 'ride':

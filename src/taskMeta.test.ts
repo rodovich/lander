@@ -142,15 +142,23 @@ describe('taskUsageSummary', () => {
     ])
   })
 
-  it('names the latest turn’s effort with its model', () => {
+  it('names the open turn’s model and effort before usage arrives', () => {
     const items = taskUsageSummary({
       ...withRides([
-        { id: 'r1', startedAt: '…', usage: usage({ model: 'gpt-6-astra', effort: 'high' }) },
-        { id: 'r2', startedAt: '…', usage: usage({ model: 'gpt-6-astra', effort: 'low' }) },
+        { id: 'r1', startedAt: '…', endedAt: '…', usage: usage({ model: 'gpt-6-astra', effort: 'high' }) },
+        { id: 'r2', startedAt: '…', model: 'gpt-6-astra', effort: 'low' },
       ]),
       flow: 'codex',
     } as Task)
     expect(items[0]).toMatchObject({ id: 'model', value: 'Codex (gpt-6-astra, low effort)' })
+  })
+
+  it('shows the flow when the latest usage-bearing turn has no model', () => {
+    const task = withRides([
+      { id: 'r1', startedAt: '…', endedAt: '…', model: 'gpt-6-astra', effort: 'high' },
+      { id: 'r2', startedAt: '…', endedAt: '…', usage: usage() },
+    ])
+    expect(taskUsageSummary({ ...task, flow: 'codex' })[0]).toMatchObject({ value: 'Codex' })
   })
 
   it('drops the time and the cost from the line when it has no figure', () => {
@@ -180,9 +188,6 @@ describe('taskUsageSummary', () => {
   })
 
   it('names the flow before any turn has reported anything', () => {
-    // What a codex task shows for its whole first turn, since its usage lands
-    // only when the turn does: who is working, if not yet on what or for how
-    // long. The flow is known from launch, so it never waits on a measurement.
     const fresh = { ...withRides([]), flow: 'codex' } as Task
     expect(taskUsageSummary(fresh)).toEqual([
       { id: 'model', label: 'model', type: 'text', value: 'Codex' },

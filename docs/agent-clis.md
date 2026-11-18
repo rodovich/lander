@@ -67,8 +67,8 @@ model that permissions, restarts, and failure handling are built on.
 | Edit boundary | `--permission-mode acceptEdits` plus `--add-dir` scratch roots | lander's `lander-edit` permission profile | `--mode accept-edits` plus `--add-dir` scratch roots |
 | Grants | task and project (`.claude/settings.local.json`) | none | project (`~/.gemini/config/projects/lander-<hash>.json`) |
 | Usage meters | Claude's OAuth usage endpoint | app-server `account/rateLimits/read` | `agy -p /usage --output-format json` |
-| Model | stream `system/init` | app-server `thread/read` | stream `init` |
-| Reasoning effort | not reported | app-server `thread/read` | not reported |
+| Model | stream `system/init` | app-server `thread/read` at turn start | stream `init` or debug log |
+| Reasoning effort | not reported in headless mode | app-server `thread/read` at turn start | included in the debug log's model label where present |
 | Cost | stream `result` | not reported | not reported |
 | Limit retry time | stream `rate_limit_event`, else the usage check after a failed turn | the usage check after a failed turn | the usage check after a failed turn |
 
@@ -192,10 +192,13 @@ The flow saves each turn's total in `flowState.threadUsage` and charges the turn
 the difference from the previous one. A fresh thread starts from zero, and a
 total that went down counts in full as a restarted count. A thread resumed
 before any total was saved has no baseline, so that one turn gets no usage
-instead of being charged the thread's whole history again. When the turn's usage
-arrives, the flow asks the app-server's `thread/read` for the model and
-reasoning effort most recently saved with the thread and stamps them on the
-turn, which can hold up the end of the turn for up to 10 seconds. Codex reports no dollar cost.
+instead of being charged the thread's whole history again. On `turn.started`,
+the flow asks the app-server's `thread/read` for the model and reasoning effort
+most recently saved with the thread. It publishes them independently of usage
+and retries at the first substantive output if Codex has yet to save the
+settings. A completed turn gets one final lookup only if the earlier attempts
+yielded no model.
+Codex reports no dollar cost.
 
 **Limits.** The usage panel reads the app-server's `account/rateLimits/read`.
 On a ChatGPT plan its `primary` window has been the 5-hour one and `secondary`
@@ -253,7 +256,9 @@ agy ends its turn at a call no rule covers instead of letting the agent continue
 without it. The flow passes `--log-file` so it can tell which call was refused,
 including a sub-agent's, then resumes the same conversation in the same ride with
 a message naming the refusals so the agent can choose what to do next.
-The stream names the model only when `--model` is passed, which the flow doesn't,
-so the flow records the display label from the same log once the run has exited.
+The stream names the model only when `--model` is passed. Lander lets agy pick
+the model and reads its display label from the debug log at `init`. The flow
+reads the log again at exit for permission refusals and any model label that
+appeared later.
 Usage is cumulative across a conversation and is differenced per turn as for
 Codex. A `checkpoint` step is agy's context compaction, shown as a context item.

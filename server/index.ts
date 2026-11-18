@@ -993,17 +993,7 @@ async function reduceRunWs(
         // only keep the reset time to carry onto applyDone's retry stash.
         if (u.rateLimitResetsAt) rateLimitResetsAt = u.rateLimitResetsAt
         await mutateTask(file, (t) => {
-          applyUpdate(t, {
-            steps: u.steps,
-            finalText: u.finalText,
-            blockedIds: u.blockedIds ?? [],
-            usage: u.usage,
-            usageChanged: u.usageChanged,
-            drivingModel: u.drivingModel,
-            cliVersion: u.cliVersion,
-            committed: u.committed,
-            cursor: u.seq,
-          })
+          applyUpdate(t, { ...u, cursor: u.seq })
         }).catch(() => {})
       }
       if (ev.kind === 'done') {

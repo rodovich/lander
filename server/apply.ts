@@ -16,7 +16,7 @@
 // mints too, so a turn that streamed half its steps under v1 and half under v2
 // reconciles seamlessly.
 
-import type { Step, Usage } from '../shared/stream'
+import type { Step } from '../shared/stream'
 import type { UpdateMessage, DoneMessage } from './protocol'
 import {
   openRide,
@@ -64,22 +64,10 @@ export type ApplyTask = {
   pendingNotify?: PendingNotifies
 }
 
-// One reduced batch of run output to fold onto the task: the activity it
-// contributes plus the accumulated reply text / blocked-call ids / usage. Mirrors
-// the wire `UpdateMessage` (steps/finalText/blockedIds/usage/drivingModel), but
-// carries the resolved `usage` (the liveUsage to store) and the `usageChanged`
-// flag the caller computed, plus the byte `cursor` to persist — the seq vs. byte
-// distinction stays the caller's, this just stores whatever it's given.
-export type ApplyUpdate = Pick<
+export type ApplyUpdate = Omit<
   UpdateMessage,
-  'steps' | 'finalText' | 'blockedIds' | 'drivingModel' | 'cliVersion' | 'committed'
+  'type' | 'runId' | 'seq' | 'rateLimitResetsAt'
 > & {
-  // The resolved running usage to set on the ride (the caller's accumulated
-  // `liveUsage`), applied only when `usageChanged`.
-  usage?: Usage
-  usageChanged: boolean
-  // The value to persist as the task's run cursor. A byte offset today; the
-  // caller owns what it means.
   cursor: number
 }
 
@@ -191,6 +179,7 @@ export function applyUpdate(task: ApplyTask, update: ApplyUpdate): void {
     usage,
     usageChanged,
     drivingModel,
+    reasoningEffort,
     cliVersion,
     committed,
     cursor,
@@ -200,6 +189,8 @@ export function applyUpdate(task: ApplyTask, update: ApplyUpdate): void {
     finalText !== undefined ||
     (blockedIds?.length ?? 0) ||
     usageChanged ||
+    drivingModel ||
+    reasoningEffort ||
     committed
   ) {
     const ride = openRide(task)
@@ -210,6 +201,8 @@ export function applyUpdate(task: ApplyTask, update: ApplyUpdate): void {
       const rideId = ride.id
       if (committed) ride.committed = true
       if (cliVersion) ride.cliVersion = cliVersion
+      if (drivingModel) ride.model = drivingModel
+      if (reasoningEffort) ride.effort = reasoningEffort
       const items = (task.items ??= [])
       // Bump updatedAt only on the batch that begins the ride's activity (adds its
       // first item), not on every streamed batch — streaming churn shouldn't keep
@@ -321,11 +314,14 @@ export function applyUpdate(task: ApplyTask, update: ApplyUpdate): void {
           firstAt ??= at
         }
       }
-      // Record the turn's running usage on the ride, stamped with the session's
-      // driving model (not a tool-heavy subagent's cheaper model).
-      if (usageChanged && usage)
-        ride.usage = drivingModel ? { ...usage, model: drivingModel } : usage
-      if (begun) task.updatedAt = firstAt ?? ride.startedAt
+      if (usageChanged && usage) ride.usage = usage
+      if (ride.usage) {
+        const model = ride.model ?? ride.usage.model
+        const effort = ride.effort ?? ride.usage.effort
+        if (model !== ride.usage.model || effort !== ride.usage.effort)
+          ride.usage = { ...ride.usage, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+      }
+      if (begun && firstAt !== undefined) task.updatedAt = firstAt
     }
   }
   task.runCursor = cursor

@@ -53,6 +53,7 @@ const CODEX_SHELL_ENV_INCLUDE_ONLY = ['PATH', 'LANDER_*'] as const
 // isn't a terminal, and the daemon gives it /dev/null. Left in, it is the first
 // stderr line of a failed first turn, which the retry ask quotes as the cause.
 const STDIN_BANNER = 'Reading additional input from stdin...'
+const SETTINGS_LOOKUP_TIMEOUT_MS = 10_000
 
 export type CodexFlowDeps = {
   taskPromptTemplate: string
@@ -67,9 +68,7 @@ export type CodexFlowDeps = {
   readProjectDoc: (dir: string) => string | undefined
   // The installed codex's version, for the ride's record.
   readCliVersion?: () => Promise<string | undefined>
-  // The model and reasoning effort most recently saved with a thread, for the
-  // ride's usage.
-  readThreadSettings?: (threadId: string) => Promise<CodexThreadSettings>
+  readThreadSettings?: (threadId: string, signal: AbortSignal) => Promise<CodexThreadSettings>
 }
 
 export type CodexThreadSettings = { model?: string; effort?: string }
@@ -143,7 +142,22 @@ export function makeFlow({
       // finalText) is what catches an empty agent_message, which still pushes a
       // text step.
       let producedOutput = false
-      let settings: Promise<CodexThreadSettings & { usage: Usage }> | undefined
+      let settings: Promise<boolean> | undefined
+      let completed = false
+      const settingsAbort = new AbortController()
+      const settingsSignal = AbortSignal.any([ctx.signal, settingsAbort.signal])
+
+      const reportSettings = async (): Promise<boolean> => {
+        const threadId = ctx.state.get(['sessionId'])
+        if (!readThreadSettings || typeof threadId !== 'string' || settingsSignal.aborted)
+          return false
+        const found = await readThreadSettings(threadId, settingsSignal).catch(() => undefined)
+        if (!settingsSignal.aborted && (found?.model || found?.effort)) {
+          ctx.emit.meter({ drivingModel: found.model, reasoningEffort: found.effort })
+          ctx.emit.flush()
+        }
+        return Boolean(found?.model)
+      }
 
       const collectStderr = (async () => {
         for await (const l of child.stderr)
@@ -171,12 +185,17 @@ export function makeFlow({
         // enough for the retry choice, where a wrong guess costs one nudge the
         // user must follow with a resend, but not for the delivery commit below,
         // where a wrong guess loses the task prompt for good.
-        if (r.turnStarted) ctx.emit.committed()
+        if (r.turnStarted) {
+          ctx.emit.committed()
+          settings ??= reportSettings()
+        }
 
         // A notice doesn't count: Codex reports config warnings before the turn
         // starts, so one proves nothing about the model reading the prompt.
-        if ((r.steps.length && !r.notice) || r.finalText !== undefined)
+        if (!producedOutput && ((r.steps.length && !r.notice) || r.finalText !== undefined)) {
           producedOutput = true
+          if (settings) settings = settings.then((found) => found || reportSettings())
+        }
 
         if (r.terminalError) {
           if (!terminalError) terminalError = r.terminalError
@@ -223,15 +242,9 @@ export function makeFlow({
         // sandbox-denied shell items entirely, so a refused call never appears.
 
         if (r.threadUsage) {
+          completed = true
           const usage = codexTurnUsage(r.threadUsage, priorTotal)
-          if (usage) {
-            ctx.emit.meter({ usage })
-            const threadId = ctx.state.get(['sessionId'])
-            if (readThreadSettings && typeof threadId === 'string')
-              settings = readThreadSettings(threadId)
-                .catch(() => ({}))
-                .then((s) => ({ usage, ...s }))
-          }
+          if (usage) ctx.emit.meter({ usage })
           ctx.state.set(['threadUsage'], r.threadUsage)
         }
       }
@@ -240,12 +253,16 @@ export function makeFlow({
 
       const exitCode = await child.exit
       await collectStderr
-      const stamped = settings && !ctx.signal.aborted ? await settings : undefined
-      if (stamped?.model || stamped?.effort)
-        ctx.emit.meter({
-          usage: stamped.effort ? { ...stamped.usage, effort: stamped.effort } : stamped.usage,
-          drivingModel: stamped.model,
-        })
+      if (completed && !settingsSignal.aborted) {
+        const deadline = setTimeout(() => settingsAbort.abort(), SETTINGS_LOOKUP_TIMEOUT_MS)
+        try {
+          if (!(await settings)) await reportSettings()
+        } finally {
+          clearTimeout(deadline)
+        }
+      } else {
+        settingsAbort.abort()
+      }
       return {
         // A clean exit that nonetheless folded a terminal error reports failed.
         exitCode: exitCode === 0 && terminalError ? 1 : exitCode,
@@ -422,9 +439,15 @@ export function codexThreadSettings(result: unknown): CodexThreadSettings {
   }
 }
 
-export async function readThreadSettings(threadId: string): Promise<CodexThreadSettings> {
+export async function readThreadSettings(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<CodexThreadSettings> {
   return codexThreadSettings(
-    await codexAppServerRequest('thread/read', { threadId }, { timeoutMs: 10_000 }),
+    await codexAppServerRequest('thread/read', { threadId }, {
+      timeoutMs: SETTINGS_LOOKUP_TIMEOUT_MS,
+      signal,
+    }),
   )
 }
 

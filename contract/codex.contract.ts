@@ -96,10 +96,10 @@ describe.skipIf(!VERSION)(`codex contract (${VERSION})`, () => {
     expect(b.input + b.cacheRead).toBeLessThan(1.5 * (a.input + a.cacheRead))
   })
 
-  it('stamps each ride with the model and effort its thread ran with', () => {
+  it('records the model and effort on each ride', () => {
     for (const turn of [first, second]) {
-      expect(turn.ride.usage?.model).toMatch(/\S/)
-      expect(turn.ride.usage?.effort).toBe('low')
+      expect(turn.ride.model).toMatch(/\S/)
+      expect(turn.ride.effort).toBe('low')
     }
   })
 

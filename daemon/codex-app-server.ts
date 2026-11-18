@@ -13,10 +13,11 @@ export async function codexAppServerRequest(
   {
     timeoutMs = 30_000,
     command = ['codex', 'app-server'],
-  }: { timeoutMs?: number; command?: string[] } = {},
+    signal,
+  }: { timeoutMs?: number; command?: string[]; signal?: AbortSignal } = {},
 ): Promise<unknown> {
   const [cmd, ...args] = command
-  const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'ignore'] })
+  const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'ignore'], signal })
   try {
     return await new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(

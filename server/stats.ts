@@ -10,6 +10,7 @@
 import type { Project } from './projects'
 import { retainedProjection, type Projected } from './store'
 import { taskFlow, type Item, type Ride } from './tasks'
+import { rideModelSettings } from '../shared/timeline'
 
 export type StatsTask = {
   project: string
@@ -73,14 +74,17 @@ export function projectRecord(project: string, record: StatsRecord): Projection 
     if (item.eventKind === 'launched') launchedAt ??= item.at
     else if (item.eventKind === 'landed') landedAt.push(item.at)
   }
-  const turns: StatsTurn[] = (record.rides ?? []).map((ride) => ({
-    project,
-    flow: ride.flow ?? flow,
-    startedAt: ride.startedAt,
-    ...(ride.usage?.model ? { model: ride.usage.model } : {}),
-    ...(ride.durationMs != null ? { durationMs: ride.durationMs } : {}),
-    ...(ride.usage?.costUsd != null ? { costUsd: ride.usage.costUsd } : {}),
-  }))
+  const turns: StatsTurn[] = (record.rides ?? []).map((ride) => {
+    const { model } = rideModelSettings(ride)
+    return {
+      project,
+      flow: ride.flow ?? flow,
+      startedAt: ride.startedAt,
+      ...(model ? { model } : {}),
+      ...(ride.durationMs != null ? { durationMs: ride.durationMs } : {}),
+      ...(ride.usage?.costUsd != null ? { costUsd: ride.usage.costUsd } : {}),
+    }
+  })
   return {
     task: { project, flow, ...(launchedAt ? { launchedAt } : {}), landedAt },
     turns,

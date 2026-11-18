@@ -1,8 +1,7 @@
 // The per-turn flow host's input and output protocol.
 
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import type { FlowDoneCause, StartRunMessage, StatePatchOp } from '../server/protocol'
-import type { Step, Usage } from '../shared/stream'
+import type { FlowDoneCause, StartRunMessage, StatePatchOp, UpdateMessage } from '../server/protocol'
 import type { MaterializedFiles } from './attachments'
 
 export type TaskApp = { url: string }
@@ -28,18 +27,7 @@ export type HostInput = {
 export type HostEvent =
   | { kind: 'session'; sessionId: string }
   | { kind: 'turn-context'; context: string }
-  | {
-      kind: 'update'
-      steps: Step[]
-      finalText?: string
-      blockedIds?: string[]
-      usage?: Usage
-      usageChanged: boolean
-      drivingModel?: string
-      cliVersion?: string
-      rateLimitResetsAt?: string
-      committed?: true
-    }
+  | (Omit<UpdateMessage, 'type' | 'runId' | 'seq'> & { kind: 'update' })
   // See CtxEmit.waiting. The supervisor's idle watchdog reads the deadline; the
   // server is sent only whether there is one (WaitingMessage).
   | { kind: 'waiting'; until: number | null }

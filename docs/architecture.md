@@ -154,6 +154,10 @@ about. When a change needs the server or the client to care about a provider
 difference, that difference belongs in the capability declaration.
 [docs/agent-clis.md](agent-clis.md) describes each flow's integration.
 
+Each flow reads its CLI's model and reasoning effort when available. The
+daemon forwards these as run metadata, and the server stores them on the ride
+independently of token usage. The client formats the label from the ride.
+
 ## Permission mechanics
 
 Each provider reaches its boundary by its own mechanism — Claude through CLI

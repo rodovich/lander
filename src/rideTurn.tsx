@@ -5,7 +5,7 @@ import { formatDuration, formatTimestamp } from './format'
 import { BlockedSummary } from './grants'
 import { blockedRequests } from './permissions'
 import { splitNotices } from '../shared/turnCollapse'
-import { taskAgentModelName } from './taskMeta'
+import { rideAgentModelName } from './taskMeta'
 import { TurnTrace } from './turnTrace'
 import type { RideItem } from '../shared/timeline'
 import type { AskItem, FlowCaps, Ride, TaskActionItem, Task } from './types'
@@ -124,7 +124,7 @@ export const RideTurn = memo(function RideTurn({
             ? 'Compacting context…'
             : ride.waiting
               ? 'Waiting for background work…'
-              : `${taskAgentModelName(agent, ride.usage?.model)} is working…`}
+              : `${rideAgentModelName(agent, ride)} is working…`}
         </PendingRow>
       )}
       {/* The open ask's controls hang off the turn that raised it, as its

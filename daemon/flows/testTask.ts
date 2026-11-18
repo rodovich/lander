@@ -38,16 +38,7 @@ export function applyEvents(
         break
       case 'update':
         if (event.rateLimitResetsAt) rateLimitResetsAt = event.rateLimitResetsAt
-        applyUpdate(task as unknown as ApplyTask, {
-          steps: event.steps,
-          finalText: event.finalText,
-          blockedIds: event.blockedIds,
-          usage: event.usage,
-          usageChanged: event.usageChanged,
-          drivingModel: event.drivingModel,
-          cliVersion: event.cliVersion,
-          cursor: ++seq,
-        })
+        applyUpdate(task as unknown as ApplyTask, { ...event, cursor: ++seq })
         break
       case 'done':
         applyDone(

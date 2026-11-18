@@ -504,19 +504,12 @@ export function createRunManager({
           send({ type: 'turn-context', runId: msg.runId, context: event.context })
           break
         case 'update': {
+          const { kind: _kind, ...payload } = event
           const update: UpdateMessage = {
+            ...payload,
             type: 'update',
             runId: msg.runId,
             seq: ++seq,
-            steps: event.steps,
-            finalText: event.finalText,
-            blockedIds: event.blockedIds,
-            usage: event.usage,
-            usageChanged: event.usageChanged,
-            drivingModel: event.drivingModel,
-            cliVersion: event.cliVersion,
-            rateLimitResetsAt: event.rateLimitResetsAt,
-            committed: event.committed,
           }
           buffer.push(update)
           send(update)

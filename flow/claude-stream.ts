@@ -32,11 +32,6 @@ function agentReport(result: unknown): string | undefined {
   return text.length > 16000 ? text.slice(0, 16000) + '\n…' : text
 }
 
-// Pull the four token counts out of a raw `usage` object (an `assistant` event's
-// per-inference usage or a `result` event's cumulative totals — same field
-// names), defaulting any missing field to zero. `model` is supplied by the
-// caller for an assistant event (the inference's model); a result event's total
-// carries none, since the caller stamps the session's driving model onto it.
 function parseUsage(u: Record<string, unknown>, model?: string): Usage {
   const n = (k: string) => (typeof u[k] === 'number' ? (u[k] as number) : 0)
   return {
@@ -68,11 +63,6 @@ export function reduceStreamLine(
   // True when `usage` is the result event's authoritative turn total, which
   // replaces the streamed running estimate rather than adding to it.
   usageFinal?: boolean
-  // The session's driving (main-agent) model, announced by the `system`/`init`
-  // event at the top of the run. The caller holds onto it and stamps it as every
-  // turn's usage model, so the headline model is always the one that ran the
-  // session — not a tool-heavy subagent on a cheaper model that happened to emit
-  // more output.
   drivingModel?: string
   cliVersion?: string
   // Set on the `system`/`init` event. The one failure observed to precede the
@@ -285,9 +275,6 @@ export function reduceStreamLine(
         .map((d: any) => d?.tool_use_id)
         .filter((id: unknown): id is string => typeof id === 'string')
     if (ev.usage && typeof ev.usage === 'object') {
-      // This total is authoritative: it replaces the running estimate at turn
-      // end. It carries no model of its own — the caller stamps the session's
-      // driving model (from the init event) onto it.
       usage = parseUsage(ev.usage as Record<string, unknown>)
       usageFinal = true
     }

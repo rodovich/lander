@@ -15,7 +15,7 @@ import {
   openRide,
   NO_GRANTS,
   ranUnderCurrentFlow,
-  taskAgentModelName,
+  rideAgentModelName,
   taskFlowName,
 } from './taskMeta'
 import { taskKeyOf } from './taskRef'
@@ -406,13 +406,10 @@ export const Conversation = memo(function Conversation({
               <ErrorBoundary label="this entry">{() => renderEntry(entry)}</ErrorBoundary>
             </div>
           ))}
-          {/* No ride output yet but the task is riding: the assistant has been
-              launched and we're waiting for its first item. The model isn't
-              known until that output arrives, so this stays model-agnostic. */}
           {task.status === 'riding' && !openRideHasItems && (
             <div className="message">
               <PendingRow onPace={pace}>
-                {openR?.compacting ? 'Compacting context…' : `${taskAgentModelName(openR?.flow ?? taskFlowName(task))} is starting…`}
+                {openR?.compacting ? 'Compacting context…' : `${rideAgentModelName(openR?.flow ?? taskFlowName(task), openR)} is starting…`}
               </PendingRow>
             </div>
           )}

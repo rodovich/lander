@@ -1,15 +1,12 @@
 import { agentDisplayName, formatAgentModelName } from '../shared/agentDisplay'
 import { formatCost, formatDuration } from './format'
-import { openRide } from '../shared/timeline'
+import { openRide, rideModelSettings } from '../shared/timeline'
 import type { FlowCaps, FlowMeta, Ride, Task, TelemetryItem, TokenUsage } from './types'
 
 export { openRide }
 
-export function taskAgentModelName(
-  agent: string | undefined,
-  model?: string,
-  effort?: string,
-): string {
+export function rideAgentModelName(agent: string | undefined, ride?: Ride): string {
+  const { model, effort } = rideModelSettings(ride)
   return formatAgentModelName(agentDisplayName(agent), model, effort)
 }
 
@@ -65,10 +62,6 @@ export function taskGrants(
   return (flow && flows.find((f) => f.name === flow)?.capabilities.grants) || NO_GRANTS
 }
 
-// Token usage summed across every ride of the task. The token counts and dollar
-// cost add up; the model and effort are the latest ride's, unless that ride was another
-// flow's — the footer pairs it with the current flow's name. Cost stays
-// undefined until some ride reports one (a turn still streaming hasn't).
 // Undefined when no ride has reported usage at all.
 export function totalUsage(task: Task): TokenUsage | undefined {
   const total = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }
@@ -85,9 +78,7 @@ export function totalUsage(task: Task): TokenUsage | undefined {
     if (u.costUsd !== undefined) cost = (cost ?? 0) + u.costUsd
   }
   if (!any) return undefined
-  const latest = latestUsageRide(task)
-  const current = latest && ranUnderCurrentFlow(task, latest) ? latest.usage : undefined
-  return { ...total, model: current?.model, effort: current?.effort, costUsd: cost }
+  return { ...total, costUsd: cost }
 }
 
 // The composer footer's summary as generic telemetry items: who did the work
@@ -97,14 +88,19 @@ export function totalUsage(task: Task): TokenUsage | undefined {
 // the transient one. Client-derived (this surface stays simple — the daemon
 // doesn't publish it), fed to the same generic item renderer the flow-status
 // panel uses.
-//
-// The line always names the flow, which a task carries from the moment it is
-// launched — so a task that has never ridden, or one whose provider reports its
-// usage only when the turn lands (codex), still says who is doing the work while
-// it does it. The model qualifies that name once some turn has reported one.
 export function taskUsageSummary(task: Task): TelemetryItem[] {
   const u = totalUsage(task)
   const elapsed = totalRideMs(task)
+  let modelRide: Ride | undefined
+  const rides = task.rides ?? []
+  for (let i = rides.length - 1; i >= 0; i--) {
+    const ride = rides[i]
+    if (!ranUnderCurrentFlow(task, ride)) break
+    if (ride.usage || ride.model || ride.effort) {
+      modelRide = ride
+      break
+    }
+  }
   return [
     {
       id: 'model',
@@ -112,7 +108,7 @@ export function taskUsageSummary(task: Task): TelemetryItem[] {
       type: 'text',
       // The flow name is the model-name display lookup only, never a behavior
       // branch.
-      value: taskAgentModelName(taskFlowName(task), u?.model, u?.effort),
+      value: rideAgentModelName(taskFlowName(task), modelRide),
     },
     // Time leads cost: it is the shape of the work, where cost is its price.
     // Either is dropped from the line when it has no figure — whether none has
