@@ -335,15 +335,22 @@ describe('RideTurn settled/open footers', () => {
     expect(html).not.toContain('pending-pace')
   })
 
-  it('shows a reprompt in place in the trace, between the prose around it', () => {
-    const html = render([
+  it('reveals a reprompt between the surrounding tools when their fold opens', () => {
+    const trace: RideItem[] = [
       flow('a', 'before-prose'),
-      tool('t1', { status: 'blocked', rule: 'Bash(rm:*)' }),
+      tool('t1', { input: 'before-tool' }),
       { id: 'rp1', at: T('10:00:09'), rideId: 'r1', kind: 'reprompt', text: 'reprompt-text' },
+      tool('t2', { input: 'after-tool' }),
       flow('b', 'after-prose'),
-    ])
-    expect(html.indexOf('Lander prompted the agent again')).toBeGreaterThan(html.indexOf('before-prose'))
-    expect(html.indexOf('Lander prompted the agent again')).toBeLessThan(html.indexOf('after-prose'))
+    ]
+    const collapsed = render(trace)
+    expect(collapsed).toContain('1 step, 2 tools…')
+    expect(collapsed).not.toContain('Lander prompted the agent again')
+
+    const expanded = render(trace, {
+      disclosure: disclosure({ expandedTurns: new Set(['r1:1']) }),
+    })
+    expect(expanded).toMatch(/before-tool.*Lander prompted the agent again.*after-tool/)
   })
 
   it('shows a flow notice below the trace, after the blocked summary', () => {

@@ -61,12 +61,17 @@ describe('conversationText', () => {
     )
   })
 
-  it('keeps a reprompt in place, outside the fold, with the message the flow sent', () => {
+  it('folds a reprompt with the surrounding tools and preserves its message when expanded', () => {
     const items = turn('r1')
     items.splice(3, 0, { id: 'rp1', at: AT, rideId: 'r1', kind: 'reprompt', text: 'Your call was refused.' })
-    const [agent] = conversationText({ items, rides: [ride('r1')] }, { expand: false })
+    const task = { items, rides: [ride('r1')] }
+    const [agent] = conversationText(task, { expand: false })
     expect(agent.text).toBe(
-      'Starting.\n\n[2 steps, 1 tool…]\n\nLander prompted the agent again:\nYour call was refused.\n\n[1 step, 1 tool…]\n\nAll done: the final report, longer than every other line.',
+      'Starting.\n\n[3 steps, 2 tools…]\n\nAll done: the final report, longer than every other line.',
+    )
+    const [expanded] = conversationText(task, { expand: true })
+    expect(expanded.text).toContain(
+      'Halfway.\n\nLander prompted the agent again:\nYour call was refused.\n\n⚙ Agent: review the diff',
     )
   })
 

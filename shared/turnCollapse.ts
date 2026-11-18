@@ -57,7 +57,7 @@ export type TurnCollapsePlan = {
 
 // A note that marks a point in the turn rather than a step of it, so it stands
 // in its own group and never folds away.
-const isMarker = (kind: string | undefined) => kind === 'context' || kind === 'reprompt'
+const isMarker = (kind: string | undefined) => kind === 'context'
 
 // Not every flow records which inference produced an item, so an item without
 // a groupId is taken to continue whatever inference is beside it.
