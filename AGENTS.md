@@ -20,7 +20,9 @@ Follow these when developing lander. Each doc is short; read the one that covers
 what you are about to do.
 
 - **[docs/testing.md](docs/testing.md)** — when changing task execution or
-  coordination logic, test end-to-end in the running app when possible.
+  coordination logic, test end-to-end in the running app when possible. For
+  live UI checks, prefer a working browser tool and skip direct Chrome launches
+  from sandboxed macOS task shells.
 - **[docs/agent-clis.md](docs/agent-clis.md)** — how lander integrates each
   agent CLI, the boundaries every flow keeps, and where the flows differ.
 - **[docs/commit-authoring.md](docs/commit-authoring.md)** — author commits,

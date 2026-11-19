@@ -133,17 +133,15 @@ and run the suite when a CLI updates.
 
 ## Browser tests
 
-What only a browser decides — whether it honors the embed page's framing policy,
-what a cross-origin frame may do, how the widget sits on a page — is checked in
-the installed Google Chrome, driven headless through `playwright-core`, by the
-suite under `browser/`. It is kept out of `npm test`; a task runs it with
-`npm test -- --config vitest.browser.config.ts`. Each run serves lander's web
-config over plain HTTP against a stand-in API (both from `webTestServer.ts`),
-with a throwaway app page on another origin, so it needs neither the running
-stack nor a real app. The framing policy's decisions and the CORS setting are
-checked without a browser by `vite.config.test.ts`, under `npm test`. When a
-change touches `widget/` or the embed page, run the browser suite before
-committing.
+For live UI checks, prefer a browser tool such as Playwright MCP or
+Antigravity's built-in browser tools. Launch Chrome directly only if your shell
+allows it. Skip direct launches from sandboxed macOS task shells. If you have
+no working way to check the UI, ask the user to verify it.
+
+For changes to `widget/` or the embed page, run
+`npm test -- --config vitest.browser.config.ts` before committing. The suite
+launches Chrome and runs independently of the dev stack. From a sandboxed
+macOS task, ask the user to run it in their terminal.
 
 ## Probes
 
