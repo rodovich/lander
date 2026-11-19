@@ -76,6 +76,9 @@ export const RideTurn = memo(function RideTurn({
   onRetry?: () => Promise<boolean>
 }) {
   const settled = !!ride.endedAt
+  const elapsedMs = ride.endedAt
+    ? Date.parse(ride.endedAt) - Date.parse(ride.startedAt)
+    : undefined
   const { trace, notices } = splitNotices(items)
   // A finished turn's confirmed denials. Denials are authoritative at ride end,
   // so an open ride shows none, and a task whose agent never reports them
@@ -90,9 +93,9 @@ export const RideTurn = memo(function RideTurn({
       <div className="message-head">
         <span className="message-role">agent</span>
         <span className="message-time">{formatTimestamp(ride.startedAt)}</span>
-        {ride.durationMs !== undefined && (
-          <span className="message-time" title="Time worked">
-            {formatDuration(ride.durationMs)}
+        {elapsedMs !== undefined && (
+          <span className="message-time" title="Elapsed time">
+            {formatDuration(elapsedMs)}
           </span>
         )}
       </div>

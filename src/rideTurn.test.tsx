@@ -304,15 +304,25 @@ describe('RideTurn cross-task actions', () => {
 })
 
 describe('RideTurn header', () => {
-  it('shows how long the run worked beside its start time', () => {
-    const html = render([flow('m1', 'done')], {
-      ride: settledRide({ durationMs: 83_000 }),
-    })
-    expect(html).toContain('>1m 23s</span>')
+  it.each(['done', 'error', 'interrupted'] as const)(
+    'shows elapsed time for a turn with outcome %s',
+    (outcome) => {
+      const html = render([flow('m1', 'done')], {
+        ride: settledRide({ endedAt: T('10:15:39'), outcome, durationMs: 39_000 }),
+      })
+      expect(html).toContain('title="Elapsed time">15m 39s</span>')
+    },
+  )
+
+  it('shows elapsed time even without a working time measurement', () => {
+    const html = render([flow('m1', 'done')])
+    expect(html).toContain('title="Elapsed time">5m 0s</span>')
   })
 
-  it('shows no duration for a run that never reported one', () => {
-    const html = render([flow('m1', 'done')])
+  it('shows only the start time while a turn is open', () => {
+    const html = render([flow('m1', 'working')], {
+      ride: settledRide({ endedAt: undefined, outcome: undefined }),
+    })
     expect(count(html, 'class="message-time"')).toBe(1)
   })
 })
