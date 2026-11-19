@@ -25,6 +25,7 @@ export type HostInput = {
 // executor → supervisor: one neutral event per occurrence. Seq-less — the
 // supervisor assigns seq and buffers. Emitted as line-JSON on stdout in the host.
 export type HostEvent =
+  | { kind: 'activity' }
   | { kind: 'session'; sessionId: string }
   | { kind: 'turn-context'; context: string }
   | (Omit<UpdateMessage, 'type' | 'runId' | 'seq'> & { kind: 'update' })

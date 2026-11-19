@@ -70,11 +70,13 @@ export function toolDetail(item: ToolItem, hasChildren: boolean) {
 // always-available control, so the chip no longer opens anything on its own.
 export function ToolStep({
   item,
+  unfinishedLabel,
   detailOpen,
   onToggleDetail,
   subItems,
 }: {
   item: ToolItem
+  unfinishedLabel?: 'stopped' | 'no result'
   detailOpen: boolean
   // `all` is set when the user option/shift-clicked, asking to toggle every
   // detail in the ride rather than just this one.
@@ -98,6 +100,8 @@ export function ToolStep({
         ? 'output'
         : 'input'
   const errored = item.status === 'blocked' || item.status === 'failed'
+  const label = unfinishedLabel ? `${item.name} · ${unfinishedLabel}` : item.name
+  const title = unfinishedLabel && 'The turn ended before Lander received a result.'
 
   // The chip: a button that toggles the detail when there's detail to reveal (a
   // second hinge beside the triangle), else a plain label — never a dead button.
@@ -107,14 +111,15 @@ export function ToolStep({
         <button
           type="button"
           className={'step-tool-name' + (errored ? ' errored' : '')}
+          title={title}
           aria-expanded={detailOpen}
           onClick={(e) => onToggleDetail(e.altKey || e.shiftKey)}
         >
-          {item.name}
+          {label}
         </button>
       ) : (
-        <span className={'step-tool-name plain' + (errored ? ' errored' : '')}>
-          {item.name}
+        <span className={'step-tool-name plain' + (errored ? ' errored' : '')} title={title}>
+          {label}
         </span>
       )}
       {/* The one-line, ellipsized input rides the chip until the disclosure opens,

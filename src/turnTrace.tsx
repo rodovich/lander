@@ -13,7 +13,7 @@ import {
   turnThreads,
 } from '../shared/turnCollapse'
 import type { RideItem } from '../shared/timeline'
-import type { TaskActionItem } from './types'
+import type { Ride, TaskActionItem } from './types'
 import type { TimelineDisclosure } from './useTimelineDisclosure'
 
 // The cross-task actions anchored at one point in the trace, as one block. They
@@ -39,6 +39,7 @@ export function TurnTrace({
   actions,
   rideId,
   settled,
+  outcome,
   disclosure: { openDetails, toggleDetail, expandedTurns, toggleTurn },
 }: {
   items: RideItem[]
@@ -51,6 +52,7 @@ export function TurnTrace({
   // Whether the ride has ended. An open ride renders in full: its shape isn't
   // settled yet, so there is nothing to fold down.
   settled: boolean
+  outcome?: Ride['outcome']
   disclosure: TimelineDisclosure
 }) {
   // Subagent items don't render inline — they fold into their spawning tool
@@ -74,6 +76,9 @@ export function TurnTrace({
   // and the plan's hidden ranges would shift as prose streams in — as does any
   // turn too short to have a gap.
   const collapse = settled ? planTurnCollapse(items) : null
+  const unfinishedLabel = outcome === 'interrupted' || outcome === 'error'
+    ? 'stopped'
+    : 'no result'
   // Where this turn's cross-task actions land: each before the next prose
   // section the fold keeps, so a note whose `lander launch` is inside a folded
   // stretch surfaces under that stretch's summary instead of hiding behind it.
@@ -99,6 +104,7 @@ export function TurnTrace({
         <ToolStep
           key={it.id}
           item={it}
+          unfinishedLabel={settled && it.status === 'running' ? unfinishedLabel : undefined}
           detailOpen={openDetails.has(it.id)}
           onToggleDetail={(all) =>
             toggleDetail(it.id, all ? detailKeys : [it.id])

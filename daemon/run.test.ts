@@ -354,28 +354,28 @@ describe('daemon run manager', () => {
       }
     })
 
-    it('stops the clock at the last output, not at an idle kill', () => {
+    it('counts activity without forwarding it, then kills the run after silence', () => {
       vi.useFakeTimers()
       try {
         const h = harness()
         h.manager.startRun(makeStart({ idleTimeoutMs: 60_000 }))
         const host = h.hosts[0]
 
-        vi.advanceTimersByTime(5_000)
-        push(host, {
-          kind: 'update',
-          steps: [],
-          usageChanged: false,
-        } as HostEvent)
-        // Then it goes quiet, and the watchdog eventually kills it.
-        vi.advanceTimersByTime(60_000)
+        for (let i = 0; i < 3; i++) {
+          vi.advanceTimersByTime(30_000)
+          push(host, { kind: 'activity' })
+        }
+        expect(host.kill).not.toHaveBeenCalled()
+        expect(h.messages).toEqual([])
+
+        vi.advanceTimersByTime(59_999)
+        expect(host.kill).not.toHaveBeenCalled()
+        vi.advanceTimersByTime(1)
+        expect(host.kill).toHaveBeenCalledWith('SIGTERM')
         host.emit('close', 137)
 
         const done = h.messages.at(-1)
-        expect(done).toMatchObject({ cause: 'idle-timeout', idleMs: 60_000 })
-        // 5s of work, not the 65s the ride was open. Billing the idle window
-        // would make the runs that did the least look like the longest.
-        expect(done).toMatchObject({ durationMs: 5_000 })
+        expect(done).toMatchObject({ cause: 'idle-timeout', idleMs: 60_000, durationMs: 90_000 })
       } finally {
         vi.useRealTimers()
       }

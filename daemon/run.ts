@@ -495,6 +495,8 @@ export function createRunManager({
     let sawRateLimit = false
     const emit = (event: HostEvent): void => {
       switch (event.kind) {
+        case 'activity':
+          break
         case 'session':
           rec.mintedSession = event.sessionId
           send({ type: 'session', runId: msg.runId, sessionId: event.sessionId })

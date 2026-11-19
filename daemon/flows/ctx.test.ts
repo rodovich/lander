@@ -328,11 +328,25 @@ describe('ctx runtime — emission cadence and metering', () => {
     expect(texts).toEqual(['hello'])
   })
 
-  it('emits nothing for a batch that reduced to nothing', async () => {
+  it('reports stdout activity without sending an empty update', async () => {
     const h = harness()
-    await runFlow(h, async () => ({ exitCode: 0 }))
-    expect(updates(h.events)).toHaveLength(0)
-    expect(h.events.map((e) => e.kind)).toEqual(['done'])
+    const done = runFlow(h, async (ctx) => {
+      const child = ctx.spawn('agent', [])
+      for await (const line of child.lines()) expect(line).toBe('ignored')
+      return { exitCode: await child.exit }
+    })
+    await Promise.resolve()
+    const child = h.spawns[0].child
+    child.stdout.emit('data', Buffer.from('ig'))
+    child.stdout.emit('data', Buffer.from('nored\n'))
+    child.stdout.emit('end')
+    child.emit('close', 0)
+    await done
+    expect(h.events).toEqual([
+      { kind: 'activity' },
+      { kind: 'activity' },
+      { kind: 'done', exitCode: 0, stderr: '' },
+    ])
   })
 
   it('latches drivingModel and rateLimitResetsAt across later flushes', async () => {
@@ -502,10 +516,6 @@ describe('ctx runtime — the done contract', () => {
 
 describe('ctx runtime — spawn', () => {
   it('tees child stderr to the host even when the flow never reads it', async () => {
-    // Load-bearing for liveness: the daemon arms the idle watchdog on host
-    // stderr, and a stdout chunk reducing to an empty batch emits no HostEvent
-    // at all — so stderr is sometimes the only activity signal crossing the
-    // boundary. Without the tee an active agent is idle-killed at 10 minutes.
     const h = harness()
     const done = runFlow(h, async (ctx) => {
       const child = ctx.spawn('agent', [])

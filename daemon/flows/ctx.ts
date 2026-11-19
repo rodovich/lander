@@ -841,6 +841,7 @@ export function createCtxRuntime(
     const stderrQ = new LineQueue()
     let buf = ''
     child.stdout?.on('data', (d: Buffer) => {
+      emitEvent({ kind: 'activity' })
       buf += d.toString()
       let nl: number
       while ((nl = buf.indexOf('\n')) >= 0) {
@@ -857,10 +858,6 @@ export function createCtxRuntime(
     })
     child.stderr?.on('data', (d: Buffer) => {
       const text = d.toString()
-      // TEE, not hand-off: the relay happens whether or not the flow ever reads
-      // child.stderr. The daemon arms its idle watchdog on host stderr, and a
-      // stdout chunk reducing to an empty batch emits no HostEvent at all — so
-      // stderr is sometimes the only liveness signal crossing the boundary.
       deps.onStderr?.(text)
       stderrQ.pushChunk(text)
       stderrQ.wake()

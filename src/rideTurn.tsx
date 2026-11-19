@@ -105,6 +105,7 @@ export const RideTurn = memo(function RideTurn({
           actions={actions}
           rideId={ride.id}
           settled={settled}
+          outcome={ride.outcome}
           disclosure={disclosure}
         />
       </div>

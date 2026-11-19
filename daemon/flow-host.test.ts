@@ -318,22 +318,15 @@ describe('flow host', () => {
     // the task-management prompt (fresh thread) and produced output, so the
     // digest is recorded and later turns on this thread omit the prompt. It
     // lands after the update because it is written once the read loop ends.
-    expect(h.events.map((e) => e.kind)).toEqual([
-      'state-patch',
-      'update',
-      'state-patch',
-      'done',
+    expect(h.events.filter((e) => e.kind !== 'activity')).toMatchObject([
+      {
+        kind: 'state-patch',
+        ops: [{ op: 'set', path: ['sessionId'], value: 'thread-1' }],
+      },
+      { kind: 'update', finalText: 'codex ok' },
+      { kind: 'state-patch', ops: [{ op: 'set', path: ['taskPrompt'] }] },
+      { kind: 'done', exitCode: 0, stderr: '' },
     ])
-    expect(h.events[0]).toMatchObject({
-      kind: 'state-patch',
-      ops: [{ op: 'set', path: ['sessionId'], value: 'thread-1' }],
-    })
-    expect(h.events[1]).toMatchObject({ kind: 'update', finalText: 'codex ok' })
-    expect(h.events[2]).toMatchObject({
-      kind: 'state-patch',
-      ops: [{ op: 'set', path: ['taskPrompt'] }],
-    })
-    expect(h.events[3]).toMatchObject({ kind: 'done', exitCode: 0, stderr: '' })
   })
 
   // ── Deliver-once ─────────────────────────────────────────────────────────

@@ -328,6 +328,31 @@ describe('RideTurn header', () => {
 })
 
 describe('RideTurn settled/open footers', () => {
+  it.each([
+    ['error', 'stopped'],
+    ['interrupted', 'stopped'],
+    ['done', 'no result'],
+  ] as const)('labels an unfinished tool when the outcome is %s', (outcome, label) => {
+    const html = render(
+      [
+        tool('unfinished', { name: 'Unfinished', status: 'running' }),
+        tool('finished', { name: 'Finished', output: 'Recorded result' }),
+      ],
+      {
+        ride: settledRide({ outcome }),
+      },
+    )
+    expect(html).toContain(`Unfinished · ${label}`)
+    expect(html).toContain('>Finished</button>')
+  })
+
+  it('leaves an open turn’s unfinished tool unlabeled', () => {
+    const html = render([tool('t1', { status: 'running' })], {
+      ride: settledRide({ endedAt: undefined, outcome: undefined }),
+    })
+    expect(html).toContain('>Bash</span>')
+  })
+
   it('shows the working spinner only while the ride is open, never a blocked summary', () => {
     const html = render(
       [tool('t1', { status: 'blocked', rule: 'Bash(rm:*)' })],
