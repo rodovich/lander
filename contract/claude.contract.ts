@@ -79,9 +79,11 @@ describe.skipIf(!VERSION)(`claude contract (${VERSION})`, () => {
   // The grant flow end to end: a refused call is folded as blocked with the rule
   // the UI offers, and a task holding that rule gets the same call through.
   it('blocks a refused call, and the rule it offers lets the call through', async () => {
+    // In some 2.1.327 sessions the main agent has no WebFetch tool and fetches
+    // through the web-fetch subagent, whose WebFetch call folds as its own item.
     const prompt =
-      'Call the WebFetch tool exactly once with url "https://example.com/" and prompt ' +
-      '"What is the page title?", then report the title. Use no other tool. ' +
+      'Fetch url "https://example.com/" exactly once and report the page title: with the ' +
+      'WebFetch tool if you have one, otherwise with the web-fetch agent. Use no other tool. ' +
       'If the fetch is refused, reply DENIED.'
     const fetches = (turn: LiveTurn) =>
       (turn.task.items as {
