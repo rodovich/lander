@@ -11,7 +11,7 @@ import rehypeKatex from 'rehype-katex'
 import type { Processor } from 'unified'
 import type {} from 'remark-parse'
 import type { Root, RootContent } from 'mdast'
-import type { Element, ElementContent } from 'hast'
+import type { Element, ElementContent, Root as HastRoot, Text as HastText } from 'hast'
 import { unblockquote } from '../shared/conversationText'
 import { CopyButton } from './copyButton'
 import { formatTimestamp } from './format'
@@ -175,6 +175,54 @@ function remarkBlockCopySource() {
   }
 }
 
+// Atomic `display: inline math` boxes allow line breaks next to adjacent
+// punctuation, which orphans `(` before `≥ 500` in narrow table headers.
+function rehypeMathPunctuationGlue() {
+  const visit = (parent: HastRoot | Element) => {
+    const children = parent.children
+    for (let i = 0; i < children.length; i++) {
+      const node = children[i]
+      if (node.type !== 'element') continue
+      const cls = node.properties?.className
+      if (!Array.isArray(cls) || !cls.includes('math-inline')) {
+        visit(node)
+        continue
+      }
+      const prevNode = i > 0 ? children[i - 1] : undefined
+      const nextNode = i + 1 < children.length ? children[i + 1] : undefined
+      const prev: HastText | undefined = prevNode?.type === 'text' ? prevNode : undefined
+      const next: HastText | undefined = nextNode?.type === 'text' ? nextNode : undefined
+      const open = prev?.value.match(/([([]+)$/)?.[1]
+      const close = next?.value.match(/^([)\],.;:]+)/)?.[1]
+      if (!open && !close) continue
+
+      const glued: ElementContent[] = []
+      if (open && prev) {
+        prev.value = prev.value.slice(0, -open.length)
+        glued.push({ type: 'text', value: open })
+      }
+      glued.push(node)
+      if (close && next) {
+        next.value = next.value.slice(close.length)
+        glued.push({ type: 'text', value: close })
+      }
+
+      children[i] = {
+        type: 'element',
+        tagName: 'span',
+        properties: { className: ['math-glue'] },
+        children: glued,
+      }
+      if (next && next.value === '') children.splice(i + 1, 1)
+      if (prev && prev.value === '') {
+        children.splice(i - 1, 1)
+        i--
+      }
+    }
+  }
+  return visit
+}
+
 function textContent(node: ElementContent | Element): string {
   if (node.type === 'text') return node.value
   return 'children' in node ? node.children.map(textContent).join('') : ''
@@ -265,7 +313,10 @@ export const Markdown = memo(function Markdown({
           remarkBlockCopySource,
           [remarkTaskMentions, { linkTask }],
         ],
-        rehypePlugins: [[rehypeKatex, { output: 'mathml', strict: 'ignore' }]],
+        rehypePlugins: [
+          rehypeMathPunctuationGlue,
+          [rehypeKatex, { output: 'mathml', strict: 'ignore' }],
+        ],
         urlTransform: safeHref,
         components,
       }),

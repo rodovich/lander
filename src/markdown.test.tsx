@@ -439,12 +439,25 @@ describe('math rendering', () => {
 
   it('renders math inside tables and blockquotes', () => {
     const table = render('| Metric | Value |\n| --- | --- |\n| Median ($\\ge 500$ out) | 69.1 ($n=33$) |')
+    expect(table).toContain('<span class="math-glue">(<span class="katex">')
     expect(table).toContain('<mo>≥</mo><mn>500</mn>')
+    expect(table).toContain('</span> out)')
     expect(table).toContain('<mi>n</mi><mo>=</mo><mn>33</mn>')
+    expect(table).toContain('</span>)</span>')
 
     const quote = render('> $$\n> x^2 + y^2 = z^2\n> $$')
     expect(quote).toContain('<blockquote')
     expect(quote).toContain('display="block"')
+  })
+
+  it('glues adjacent brackets and punctuation onto inline math without wrapping bare math', () => {
+    const bare = render('value $x = 1$ here')
+    expect(bare).toContain('<math')
+    expect(bare).not.toContain('math-glue')
+
+    const adjacent = render('($a$)($b$).')
+    expect(adjacent.match(/class="math-glue"/g)).toHaveLength(2)
+    expect(adjacent).toContain('</span>).</span>')
   })
 
   it('does not crash on invalid LaTeX and does not link task ids inside math', () => {
