@@ -365,3 +365,100 @@ describe('task-mention linking — nanoid ids', () => {
     expect(html).toContain('resolver')
   })
 })
+
+describe('math rendering', () => {
+  it('renders inline dollar math as MathML without mangling underscores or escapes', () => {
+    const header = render('Median tok/s ($\\ge 500$ out)')
+    expect(header).toContain('<math')
+    expect(header).toContain('<mo>≥</mo><mn>500</mn>')
+    expect(header).not.toContain('$\\ge 500$')
+
+    const expr = render('$|x_a - x_b| \\ge 0$')
+    expect(expr).toContain('<math')
+    expect(expr).not.toContain('<em>')
+
+    const escaped = render('$\\$5$')
+    expect(escaped).toContain('<math')
+    expect(escaped).toContain('<mi mathvariant="normal">$</mi><mn>5</mn>')
+  })
+
+  it('renders inline backslash-paren math and preserves lone escapes', () => {
+    const html = render('For \\(n\\) vertices and \\(H_\\text{upper}\\subseteq H_\\text{lower}\\).')
+    expect(html).toContain('<math')
+    expect(html).toContain('<mi>n</mi>')
+    expect(html).toContain('<mo>⊆</mo>')
+
+    expect(render('a lone \\( stays escaped')).toBe('<p>a lone ( stays escaped</p>')
+  })
+
+  it('renders single-line and multi-line double-dollar display math', () => {
+    const single = render('$$|\\delta_{\\text{plane}}| \\approx 2^{-53}$$')
+    expect(single).toContain('display="block"')
+    expect(single).toContain('<mo>≈</mo>')
+
+    const multi = render('$$\nT \\approx \\sum_{i=1}^n x_i\n$$')
+    expect(multi).toContain('display="block"')
+    expect(multi).toContain('<mo>∑</mo>')
+
+    const unclosed = render('$$\nnot closed')
+    expect(unclosed).not.toContain('<math')
+    expect(unclosed).toContain('$$')
+  })
+
+  it('renders own-line backslash-bracket display math while keeping inline escaped brackets literal', () => {
+    const block = render('\\[\nT \\approx \\sum x_i\n\\]')
+    expect(block).toContain('display="block"')
+    expect(block).toContain('<mo>∑</mo>')
+
+    expect(render('Pick \\[either in the first group or in the second\\].')).toBe(
+      '<p>Pick [either in the first group or in the second].</p>',
+    )
+    expect(render('\\[Paste or link mockups, sketches, or wireframes \\- if applicable.\\]')).toBe(
+      '<p>[Paste or link mockups, sketches, or wireframes - if applicable.]</p>',
+    )
+  })
+
+  it('renders fenced math code blocks as display math', () => {
+    const html = render('```math\nE = mc^2\n```')
+    expect(html).toContain('display="block"')
+    expect(html).not.toContain('code-block')
+  })
+
+  it('does not treat currency amounts or JS template literals as inline math', () => {
+    for (const text of [
+      'Monthly pricing ranges from $5 to $120 per month.',
+      'Pro costs $300 per year compared to $60 per year for Starter.',
+      'Totals drop to $48 for Starter, $240 for Pro, and $1,152 for Scale.',
+      'Path is ${slug}/${id} and token is ${open.token}-${id}.',
+      'Literal $ a$ and $a $ and foo$bar$ stay text.',
+      'Escaped \\$5 and \\$10 stay text.',
+    ]) {
+      expect(render(text)).not.toContain('<math')
+    }
+  })
+
+  it('renders math inside tables and blockquotes', () => {
+    const table = render('| Metric | Value |\n| --- | --- |\n| Median ($\\ge 500$ out) | 69.1 ($n=33$) |')
+    expect(table).toContain('<mo>≥</mo><mn>500</mn>')
+    expect(table).toContain('<mi>n</mi><mo>=</mo><mn>33</mn>')
+
+    const quote = render('> $$\n> x^2 + y^2 = z^2\n> $$')
+    expect(quote).toContain('<blockquote')
+    expect(quote).toContain('display="block"')
+  })
+
+  it('does not crash on invalid LaTeX and does not link task ids inside math', () => {
+    const invalid = render('$\\notacommand{$')
+    expect(invalid).toContain('katex-error')
+
+    const withId = renderToStaticMarkup(
+      <Markdown
+        text="$gqc9qIVd_F = 1$"
+        linkTask={() => ({ href: '/proj/gqc9qIVd_F', title: 'Task', status: 'riding' })}
+      />,
+    )
+    expect(withId).toContain('<math')
+    expect(withId).not.toContain('<a ')
+    expect(withId).not.toContain('href=')
+  })
+})

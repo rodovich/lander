@@ -7,6 +7,7 @@ import { gfmStrikethroughFromMarkdown } from 'mdast-util-gfm-strikethrough'
 import { gfmTableFromMarkdown } from 'mdast-util-gfm-table'
 import { gfmTaskListItemFromMarkdown } from 'mdast-util-gfm-task-list-item'
 import { findAndReplace } from 'mdast-util-find-and-replace'
+import rehypeKatex from 'rehype-katex'
 import type { Processor } from 'unified'
 import type {} from 'remark-parse'
 import type { Root, RootContent } from 'mdast'
@@ -15,6 +16,7 @@ import { unblockquote } from '../shared/conversationText'
 import { CopyButton } from './copyButton'
 import { formatTimestamp } from './format'
 import { timed } from './perf'
+import { remarkMath } from './remarkMath'
 
 // Message Markdown: CommonMark plus GFM, rendered by react-markdown to React
 // elements (never HTML strings), so raw HTML in a message shows as the literal
@@ -259,9 +261,11 @@ export const Markdown = memo(function Markdown({
         remarkPlugins: [
           remarkMessageGfm,
           remarkNoLazyContinuation,
+          remarkMath,
           remarkBlockCopySource,
           [remarkTaskMentions, { linkTask }],
         ],
+        rehypePlugins: [[rehypeKatex, { output: 'mathml', strict: 'ignore' }]],
         urlTransform: safeHref,
         components,
       }),

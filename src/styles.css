@@ -2164,6 +2164,12 @@ a.task-mention.paced:hover,
   margin: 1em 0;
 }
 
+.message-text math[display='block'] {
+  margin: 0.8em 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 /* Collapsed borders so the rule can sit on the row and run unbroken across it;
    the gap between columns is cell padding rather than border-spacing, which the
    rule would have shown through. */
