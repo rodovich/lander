@@ -1640,6 +1640,57 @@ describe('privileged paths by principal', () => {
     expect(await readTaskField('tsk-selfland', 'status')).toBe('landed')
   })
 
+  it('refuses a task pacing itself, an unrelated task, or a task in another project', async () => {
+    await seedTask('tsk-pace-self')
+    const selfRes = await patch('tsk-pace-self', taskAuth('tsk-pace-self'), {
+      status: 'paced',
+    })
+    expect(selfRes.status).toBe(403)
+    expect(await selfRes.json()).toEqual({ error: 'a task may not pace itself' })
+
+    await seedTask('tsk-pace-other')
+    const otherRes = await patch('tsk-pace-other', taskAuth('tsk-pace-self'), {
+      status: 'paced',
+    })
+    expect(otherRes.status).toBe(403)
+    expect(await otherRes.json()).toEqual({
+      error: 'a task may only pace tasks it launched',
+    })
+
+    const elsewhere = await createTask('Elsewhere', secondSlug)
+    const crossRes = await app.request(`/api/${secondSlug}/tasks/${elsewhere.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', ...taskAuth('tsk-pace-self') },
+      body: JSON.stringify({ status: 'paced' }),
+    })
+    expect(crossRes.status).toBe(403)
+    expect(await crossRes.json()).toEqual({
+      error: 'a task may only pace tasks it launched',
+    })
+  })
+
+  it('lets a task pace an idle child, and refuses landed or wedged children', async () => {
+    await seedTask('tsk-pace-parent')
+    const childId = 'tsk-pace-child'
+    await seedTask(childId, { spawnedBy: 'tsk-pace-parent', spawnedByProject: slug })
+
+    const idleRes = await patch(childId, taskAuth('tsk-pace-parent'), {
+      status: 'paced',
+    })
+    expect(idleRes.status).toBe(200)
+    expect(((await idleRes.json()) as { status: string }).status).toBe('paced')
+
+    for (const status of ['landed', 'wedged'] as const) {
+      await patch(childId, { 'x-lander-ui-token': UI_TOKEN }, { status })
+      const res = await patch(childId, taskAuth('tsk-pace-parent'), {
+        status: 'paced',
+      })
+      expect(res.status).toBe(409)
+      expect(await res.json()).toEqual({ error: `cannot pace a ${status} task` })
+      expect(await readTaskField(childId, 'status')).toBe(status)
+    }
+  })
+
   // Gated ahead of the daemon lookup, so the refusal holds even with no daemon
   // connected — there is none in this suite, and a task must not be able to
   // widen its own tool sandbox in that window either.
@@ -4453,15 +4504,22 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
     await waitForRaw(id, (r) => !r.runId)
   })
 
+  const taskHeaders = (actor: string) => ({
+    'content-type': 'application/json',
+    'x-lander-task': actor,
+    'x-lander-project': slug,
+    'x-lander-token': `token-${actor}`,
+  })
   const sendAs = (sender: string, id: string, body: Record<string, unknown>) =>
     app.request(`/api/${slug}/tasks/${id}/messages`, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-lander-task': sender,
-        'x-lander-project': slug,
-        'x-lander-token': `token-${sender}`,
-      },
+      headers: taskHeaders(sender),
+      body: JSON.stringify(body),
+    })
+  const patchAs = (actor: string, id: string, body: Record<string, unknown>) =>
+    app.request(`/api/${slug}/tasks/${id}`, {
+      method: 'PATCH',
+      headers: taskHeaders(actor),
       body: JSON.stringify(body),
     })
   const finish = (runId: string, exitCode = 0) =>
@@ -4718,16 +4776,7 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
     await waitFor(() => startRuns(id).length === 1)
     const runId = (await waitForRaw(id, (raw) => !!raw.runId)).runId
 
-    const wedge = await app.request(`/api/${slug}/tasks/${id}`, {
-      method: 'PATCH',
-      headers: {
-        'content-type': 'application/json',
-        'x-lander-task': id,
-        'x-lander-project': slug,
-        'x-lander-token': `token-${id}`,
-      },
-      body: JSON.stringify({ status: 'wedged' }),
-    })
+    const wedge = await patchAs(id, id, { status: 'wedged' })
     expect(wedge.status).toBe(200)
     const wedged = await readRaw(id)
     expect(wedged.status).toBe('wedged')
@@ -4746,6 +4795,33 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
     expect(received.filter((m) => m.type === 'interrupt' && m.runId === runId)).toHaveLength(1)
     expect(raw.status).toBe('riding')
     expect((raw.rides as Raw[]).at(-1)?.outcome).toBe('interrupted')
+  })
+
+  it('a parent task PATCH to paced interrupts its riding child, while an unrelated task does not', async () => {
+    const parentId = 'pace-parent'
+    const otherId = 'pace-unrelated'
+    const childId = 'pace-child'
+    await seed(parentId)
+    await seed(otherId)
+    await seed(childId, { spawnedBy: parentId, spawnedByProject: slug })
+
+    expect((await post(`/api/${slug}/tasks/${childId}/messages`, { message: 'go' })).status).toBe(200)
+    await waitFor(() => startRuns(childId).length === 1)
+    const runId = (await waitForRaw(childId, (raw) => !!raw.runId)).runId
+
+    const refused = await patchAs(otherId, childId, { status: 'paced' })
+    expect(refused.status).toBe(403)
+    expect(received.filter((m) => m.type === 'interrupt' && m.runId === runId)).toHaveLength(0)
+
+    answerInterrupt = true
+    const paced = await patchAs(parentId, childId, { status: 'paced' })
+    expect(paced.status).toBe(200)
+    expect(((await paced.json()) as Raw).status).toBe('paced')
+    const raw = await waitForRaw(childId, (r) => !r.runId)
+    expect(received.filter((m) => m.type === 'interrupt' && m.runId === runId)).toHaveLength(1)
+    expect(raw.status).toBe('riding')
+    expect((raw.rides as Raw[]).at(-1)?.outcome).toBe('interrupted')
+    answerInterrupt = false
   })
 
   // The two tests below wait on the server's reconnect grace, and that wait is

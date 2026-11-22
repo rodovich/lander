@@ -3330,26 +3330,30 @@ app.patch('/api/:project/tasks/:id', async (c) => {
     if (typeof body.title === 'string' && body.title.trim().length > TITLE_MAX_CHARS)
       return c.json({ error: titleTooLong }, 400)
 
-    // A task may land another task only if it spawned it: `lander land <child>`
-    // winds down work a task launched, but a task can't reach over and land an
-    // unrelated one. Self-land (a task landing itself, the no-id `lander land`)
-    // and any UI-initiated land stay unrestricted. Other status changes keep
-    // their existing openness — this gate is specifically the land-by-id path.
     const selfInitiated = isSelfPrincipal(principal, project, id)
-    if (body.status === 'landed' && principal.kind === 'task' && !selfInitiated) {
-      let spawnedByPrincipal =
-        task.spawnedBy === principal.id && task.spawnedByProject === principal.slug
-      if (task.spawnedBy === principal.id && task.spawnedByProject === undefined) {
-        try {
-          const matches = await taskLinkIndex.linksForId(principal.id)
-          spawnedByPrincipal =
-            matches.length === 1 && matches[0].projectSlug === principal.slug
-        } catch {
-          spawnedByPrincipal = false
+    if (
+      (body.status === 'landed' || body.status === 'paced') &&
+      principal.kind === 'task'
+    ) {
+      if (body.status === 'paced' && selfInitiated)
+        return c.json({ error: 'a task may not pace itself' }, 403)
+      if (!selfInitiated) {
+        let spawnedByPrincipal =
+          task.spawnedBy === principal.id && task.spawnedByProject === principal.slug
+        if (task.spawnedBy === principal.id && task.spawnedByProject === undefined) {
+          try {
+            const matches = await taskLinkIndex.linksForId(principal.id)
+            spawnedByPrincipal =
+              matches.length === 1 && matches[0].projectSlug === principal.slug
+          } catch {
+            spawnedByPrincipal = false
+          }
+        }
+        if (!spawnedByPrincipal) {
+          const verb = body.status === 'landed' ? 'land' : 'pace'
+          return c.json({ error: `a task may only ${verb} tasks it launched` }, 403)
         }
       }
-      if (!spawnedByPrincipal)
-        return c.json({ error: 'a task may only land tasks it launched' }, 403)
     }
 
     // A task that launched managed tasks said it would read their results.
@@ -3377,9 +3381,8 @@ app.patch('/api/:project/tasks/:id', async (c) => {
     // (applyDone only wedges a still-riding task on a non-deliberate exit)
     // leaves the new status as-is. A pace (`paced`, stored as `riding`) is only
     // the interrupt: the closed ride is what serves the task back as paced.
-    const runId = task.runId
-    const interrupt = typeof body.status === 'string' && !selfInitiated && !!runId
-
+    let runId: string | undefined
+    let paceRefused: string | undefined
     let changedStatusAt: string | undefined
     let changedStatusTitle: string | undefined
 
@@ -3388,6 +3391,15 @@ app.patch('/api/:project/tasks/:id', async (c) => {
     // writes. The same reason `ride` does, and load-bearing now that a wedge
     // can arrive mid-run.
     await mutateTask(file, (t) => {
+      if (
+        body.status === 'paced' &&
+        principal.kind === 'task' &&
+        (t.status === 'landed' || t.status === 'wedged')
+      ) {
+        paceRefused = t.status
+        return
+      }
+      runId = t.runId
       if (typeof body.title === 'string' && body.title.trim()) {
         const next = body.title.trim()
         // The user named it themselves, so drop any pending retry — their name
@@ -3423,6 +3435,9 @@ app.patch('/api/:project/tasks/:id', async (c) => {
       noteHumanContact(t, principal, new Date().toISOString())
     })
 
+    if (paceRefused)
+      return c.json({ error: `cannot pace a ${paceRefused} task` }, 409)
+
     if (changedStatusAt && typeof body.status === 'string') {
       const sameProjectActor =
         principal.kind === 'task' && principal.slug === project.slug
@@ -3444,7 +3459,8 @@ app.patch('/api/:project/tasks/:id', async (c) => {
       )
     }
 
-    if (interrupt && runId) await interruptRun(project, id, runId)
+    if (typeof body.status === 'string' && !selfInitiated && runId)
+      await interruptRun(project, id, runId)
     if (changedStatusAt && body.status === 'landed') {
       void releaseCheckoutIfAtRest(project.slug, id)
       void endManagedTasks(project, id)
