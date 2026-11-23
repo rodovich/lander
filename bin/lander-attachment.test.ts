@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -49,11 +49,8 @@ async function makeFilesDir(): Promise<string> {
   return dir
 }
 
-// A stub of the publish endpoint that records what it was sent and replies with
-// whatever ref the test wants, so `put` can be exercised end to end without the
-// real server.
 type Captured = { url: string; headers: Record<string, string>; body: string }
-function stubServer(reply: (n: number) => unknown): Promise<{
+function stubServer(reply: (n: number) => unknown, status = 201): Promise<{
   origin: string
   captured: Captured[]
   close: () => Promise<void>
@@ -68,8 +65,14 @@ function stubServer(reply: (n: number) => unknown): Promise<{
         headers: req.headers as Record<string, string>,
         body: Buffer.concat(chunks).toString('utf8'),
       })
-      res.writeHead(201, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(reply(captured.length - 1)))
+      const body = reply(captured.length - 1)
+      if (Buffer.isBuffer(body)) {
+        res.writeHead(status, { 'content-type': 'application/octet-stream' })
+        res.end(body)
+      } else {
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(body))
+      }
     })
   })
   return new Promise((resolve) => {
@@ -106,6 +109,46 @@ describe('lander attachment', () => {
     const cat = await execLander(['attachment', 'cat', 'id-a'], env)
     expect(cat.code).toBe(0)
     expect(cat.stdout).toBe('a,b\n1,2\n')
+  })
+
+  it('cat recovers a missing local copy from the current project', async () => {
+    const dir = await makeFilesDir()
+    cleanups.push(() => rm(dir, { recursive: true, force: true }))
+    await unlink(path.join(dir, 'id-a'))
+    const bytes = 'a,b\n1,2\n'
+    const stub = await stubServer(() => Buffer.from(bytes), 200)
+    cleanups.push(stub.close)
+    const env = {
+      ...bareEnv(),
+      LANDER_API: stub.origin,
+      LANDER_TASK: 'task-1',
+      LANDER_PROJECT: 'proj',
+      LANDER_TOKEN: 'secret',
+      LANDER_FILES_DIR: dir,
+    }
+
+    const cat = await execLander(['attachment', 'cat', 'id-a'], env)
+    expect(cat).toEqual({ code: 0, stdout: bytes, stderr: '' })
+    expect(stub.captured).toHaveLength(1)
+    expect(stub.captured[0]).toMatchObject({
+      url: '/api/proj/attachments/id-a',
+      headers: {
+        'x-lander-task': 'task-1',
+        'x-lander-project': 'proj',
+        'x-lander-token': 'secret',
+      },
+    })
+  })
+
+  it('cat reports when the project store cannot find the attachment', async () => {
+    const stub = await stubServer(() => ({ error: 'attachment not found' }), 404)
+    cleanups.push(stub.close)
+    const cat = await execLander(['attachment', 'cat', 'missing'], {
+      ...bareEnv(),
+      LANDER_API: stub.origin,
+      LANDER_PROJECT: 'proj',
+    })
+    expect(cat).toEqual({ code: 1, stdout: '', stderr: 'lander: attachment not found\n' })
   })
 
   it('ls numbers each run in first-appearance order', async () => {

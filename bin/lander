@@ -6,9 +6,11 @@
 // LANDER_TASK, and LANDER_TOKEN (the per-task secret that authenticates these
 // callbacks).
 import { spawnSync } from 'node:child_process'
-import { createReadStream, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { pathToFileURL } from 'node:url'
 import { inDateRange, matchesText, taskMetadata } from './task-metadata.js'
 
@@ -24,7 +26,7 @@ const die = (m) => {
   process.exit(1)
 }
 
-async function call(project, path, init) {
+async function request(project, path, init) {
   if (!API) die('not inside a lander task (LANDER_API unset)')
   // Mutations require the task's complete identity; reads carry it for routes
   // such as attachment downloads that also authenticate their callers.
@@ -34,11 +36,21 @@ async function call(project, path, init) {
   if (TOKEN) auth['x-lander-token'] = TOKEN
   const res = await fetch(`${API}/api/${project}${path}`, {
     ...init,
-    headers: { 'content-type': 'application/json', ...auth, ...init?.headers },
+    headers: { ...auth, ...init?.headers },
   })
-  const body = await res.json().catch(() => ({}))
-  if (!res.ok) die(body.error || `${res.status} ${res.statusText}`)
-  return body
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    die(body.error || `${res.status} ${res.statusText}`)
+  }
+  return res
+}
+
+async function call(project, path, init) {
+  const res = await request(project, path, {
+    ...init,
+    headers: { 'content-type': 'application/json', ...init?.headers },
+  })
+  return res.json().catch(() => ({}))
 }
 
 async function setStatus(status, { quiet = false } = {}) {
@@ -62,9 +74,6 @@ async function readStdin() {
 }
 
 // --- attachments -----------------------------------------------------------
-// The daemon-local file store: an `<id>` blob per attachment plus a manifest.json.
-// `attachment ls`/`cat` are pure local reads of it — no server call, no sandbox
-// widening — so they work over the already-allowlisted Bash(lander:*) channel.
 const FILES_DIR = process.env.LANDER_FILES_DIR
 // The run this turn is riding, stamped onto what `attachment put` writes. Absent
 // outside a turn (a flow host, a bare shell).
@@ -109,17 +118,11 @@ async function uploadAttachments(project, paths) {
     }
     fd.append('file', new Blob([bytes], { type: guessMime(p) }), basename(p))
   }
-  const auth = {}
-  if (TASK) auth['x-lander-task'] = TASK
-  if (PROJECT) auth['x-lander-project'] = PROJECT
-  if (TOKEN) auth['x-lander-token'] = TOKEN
-  const res = await fetch(`${API}/api/${project}/attachments`, {
+  const res = await request(project, '/attachments', {
     method: 'POST',
-    headers: auth,
     body: fd,
   })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) die(body.error || `${res.status} ${res.statusText}`)
   return (body.attachments ?? []).map((a) => a.id)
 }
 
@@ -188,22 +191,24 @@ function listLocalFiles() {
   }
 }
 
-async function catLocalFile(id, usage) {
-  if (!id) die(usage)
+async function catAttachment(id) {
+  if (!id) die('usage: lander attachment cat <id>')
   // Guard the id to a filename segment so `cat ../foo` can't escape the store.
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) die(`invalid attachment id: ${id}`)
-  await new Promise((resolve, reject) => {
-    const stream = createReadStream(join(FILES_DIR, id))
-    stream.on('error', () => reject(new Error(`no such attachment: ${id}`)))
-    stream.on('end', resolve)
-    stream.pipe(process.stdout, { end: false })
-  }).catch((e) => die(e.message))
+
+  const local = FILES_DIR && await open(join(FILES_DIR, id), 'r').catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (local) {
+    await pipeline(local.createReadStream(), process.stdout, { end: false })
+    return
+  }
+  if (!API || !PROJECT)
+    die(`attachment ${id} is missing from the local cache and no project server is configured`)
+  const res = await request(PROJECT, `/attachments/${id}`)
+  await pipeline(res.body, process.stdout, { end: false })
 }
 
-// Attach a local file (path) or in-memory bytes to the turn the calling task is
-// riding. Also writes the blob into the task's local store: the daemon
-// materializes turn inputs only, so nothing else would ever fetch an output down
-// and `ls`/`cat` would not see it.
 function requireTask() {
   if (!API) die('not inside a lander task (LANDER_API unset)')
   if (!TASK) die('no current task (LANDER_TASK unset)')
@@ -232,17 +237,11 @@ async function putAttachment(pathOrBytes, { name, mime } = {}) {
     filename,
   )
   if (name) fd.append('name', name)
-  const auth = {}
-  if (TASK) auth['x-lander-task'] = TASK
-  if (PROJECT) auth['x-lander-project'] = PROJECT
-  if (TOKEN) auth['x-lander-token'] = TOKEN
-  const res = await fetch(`${API}/api/${PROJECT}/tasks/${TASK}/attachments`, {
+  const res = await request(PROJECT, `/tasks/${TASK}/attachments`, {
     method: 'POST',
-    headers: auth,
     body: fd,
   })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) die(body.error || `${res.status} ${res.statusText}`)
   const ref = body.attachment
   writeToLocalStore(ref, bytes)
   // Stored, but with no turn to hang it on nothing will render it — so an agent
@@ -284,13 +283,12 @@ async function attachmentCommand(args) {
     }
     return
   }
-  // Reject an unknown subcommand before the store guard, so a typo reports the
-  // usage rather than a confusing "no attachments for this task".
-  if (sub !== 'ls' && sub !== 'cat')
-    dieUsage('attachment')
-  if (!FILES_DIR) die('no attachments for this task (LANDER_FILES_DIR unset)')
-  if (sub === 'ls') return void listLocalFiles()
-  await catLocalFile(rest[0], 'usage: lander attachment cat <id>')
+  if (sub === 'ls') {
+    if (!FILES_DIR) die('no attachments for this task (LANDER_FILES_DIR unset)')
+    return void listLocalFiles()
+  }
+  if (sub === 'cat') return catAttachment(rest[0])
+  dieUsage('attachment')
 }
 
 // --date (a date/time the server parses) and --time (minutes from now) both set
