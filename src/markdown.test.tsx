@@ -437,6 +437,24 @@ describe('math rendering', () => {
     }
   })
 
+  it('does not let inline dollar math cross into backtick code spans', () => {
+    const shell = render(
+      'Cost is **$0.38/ride** when running `git status` or `echo "PATH=$PATH"` in a shell.',
+    )
+    expect(shell).not.toContain('<math')
+    expect(shell).toContain('<strong>$0.38/ride</strong>')
+    expect(shell).toContain('<code>echo &quot;PATH=$PATH&quot;</code>')
+
+    const exitStatus = render('Done ($2.54). Hit denials (`sed`, `$?`).')
+    expect(exitStatus).not.toContain('<math')
+    expect(exitStatus).toContain('<code>$?</code>')
+
+    const ordinal = render('The $n$th Fibonacci number and $\\`a$ stay math.')
+    expect(ordinal).toContain('<mi>n</mi>')
+    expect(ordinal).toContain('th Fibonacci')
+    expect(ordinal).toContain('<mover')
+  })
+
   it('renders math inside tables and blockquotes', () => {
     const table = render('| Metric | Value |\n| --- | --- |\n| Median ($\\ge 500$ out) | 69.1 ($n=33$) |')
     expect(table).toContain('<span class="math-glue">(<span class="katex">')

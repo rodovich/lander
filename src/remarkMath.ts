@@ -234,7 +234,8 @@ const mathFlowBracket = makeFlowMathConstruct('mathFlowBracket', 92, 91, closeBr
 
 // Inline `$...$` with Pandoc/GitHub boundary rules plus a `${` guard so
 // currency pairs (`$5 to $120`) and JS template literals (`${a}/${b}`) stay
-// plain text. Never scans past an unescaped `$`, keeping parsing linear.
+// plain text. Never scans past an unescaped `$` or `` ` ``, keeping parsing
+// linear and out of inline code spans.
 const mathTextDollar: Construct = {
   name: 'mathTextDollar',
   tokenize(effects, ok, nok) {
@@ -258,7 +259,7 @@ const mathTextDollar: Construct = {
       return inside(code)
     }
     const inside: State = (code) => {
-      if (code === null || isLineEnding(code)) return nok(code)
+      if (code === null || isLineEnding(code) || code === 96) return nok(code)
       if (code === 92) {
         effects.consume(code)
         return afterEscape
