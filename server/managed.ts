@@ -20,6 +20,7 @@ import {
 
 export type FamilyTask = PendingTriggers & {
   id: string
+  title?: string
   status: string
   runId?: string
   queued?: string[]
@@ -64,9 +65,9 @@ function startedOnlyByUser(child: FamilyTask, ride: Ride): boolean {
   return !!previous && startedOnlyByUser(child, previous)
 }
 
-function startedByParent(parent: FamilyTask, child: FamilyTask, ride: Ride): boolean {
+function startedBy(sender: string, child: FamilyTask, ride: Ride): boolean {
   return deliveredTo(child, ride).some(
-    (i) => i.from && 'task' in i.from && i.from.task === parent.id && i.from.via !== 'notify',
+    (i) => i.from && 'task' in i.from && i.from.task === sender && i.from.via !== 'notify',
   )
 }
 
@@ -105,19 +106,28 @@ export function unsettledChildren(id: string, family: Family): string[] {
   })
 }
 
-export function wakeDue(parentId: string, family: Family): boolean {
+// How long a settled child's results wait for its siblings to settle before
+// they wake the parent on their own.
+export const RESULTS_WAIT_MS = 10 * 60_000
+
+function childTasks(id: string, family: Family): FamilyTask[] {
+  return family.childrenOf(id).flatMap((c) => family.tasks.get(c) ?? [])
+}
+
+export function wakeDue(parentId: string, family: Family, now: number): boolean {
   const parent = family.tasks.get(parentId)
   if (!parent || parent.status !== 'riding') return false
   if (!idle(parent, family) || parent.queued?.length) return false
   // Children the parent is already waiting to see land are its own plan.
-  const children = family
-    .childrenOf(parentId)
-    .filter((id) => !parent.waitingFor?.includes(id))
-  const waking = children.some((id) => {
-    const child = family.tasks.get(id)
-    return child && hasWakingActivity(parent, child)
-  })
-  return waking && children.every((id) => settled(id, family))
+  const children = childTasks(parentId, family).filter((c) => !parent.waitingFor?.includes(c.id))
+  const waking = children.filter((c) => hasWakingActivity(parent, c))
+  if (!waking.length) return false
+  if (children.every((c) => settled(c.id, family))) return true
+  return waking.some(
+    (c) =>
+      settled(c.id, family) &&
+      Date.parse(unseenRides(parent, c).at(-1)!.endedAt) + RESULTS_WAIT_MS <= now,
+  )
 }
 
 function rideText(child: FamilyTask, ride: Ride): string {
@@ -160,13 +170,27 @@ function unreadMessages(reader: string, task: FamilyTask, rides: Ride[], seen: s
   }
 }
 
-function taskHeader(task: FamilyTask): string {
-  return `${task.id} [${publicTaskStatus(task)}]:`
+function taskName(task: FamilyTask): string {
+  return task.title ? `${task.id} (${task.title})` : task.id
+}
+
+function nameAndState(task: FamilyTask): string {
+  return `${taskName(task)}, now ${publicTaskStatus(task) ?? task.status}`
+}
+
+// What started a reply's turn, from the reader's side.
+function replyLabel(reader: string, child: FamilyTask, ride: Ride): string {
+  if (startedBy(reader, child, ride)) return 'Its reply to your message:'
+  const senders = deliveredTo(child, ride).map((i) => i.from)
+  const other = senders.find((f) => f && 'task' in f && f.task !== reader)
+  if (other && 'task' in other) return `Its reply to a message from ${other.task}:`
+  if (senders.some((f) => !f)) return "Its reply to the user's message:"
+  return 'Its latest turn:'
 }
 
 function countLine(reader: string, task: FamilyTask, rides: Ride[], seen: string): string {
   const { count, chars } = unreadMessages(reader, task, rides, seen)
-  return `${taskHeader(task)} ${count} ${count === 1 ? 'message' : 'messages'}, ${chars.toLocaleString('en-US')} characters`
+  return `${nameAndState(task)}: ${count} ${count === 1 ? 'message' : 'messages'}, ${chars.toLocaleString('en-US')} characters`
 }
 
 export type Notice = { text: string; attachments: Attachment[] }
@@ -177,8 +201,8 @@ export function answerNotice(asker: string, task: FamilyTask, ride: Ride): Notic
   const seen = rides.slice(0, rides.indexOf(ride)).at(-1)?.endedAt ?? ''
   return {
     text: fitOrCount(
-      `${task.id} replied to the message you sent with --await`,
-      `${taskHeader(task)}\n${rideText(task, ride)}`,
+      `${nameAndState(task)}, replied to the message you sent with --await`,
+      rideText(task, ride),
       () => [countLine(asker, task, [ride], seen)],
     ),
     attachments: rideAttachments(task, ride.id),
@@ -187,10 +211,15 @@ export function answerNotice(asker: string, task: FamilyTask, ride: Ride): Notic
 
 export type ChildResults = Notice & { seen: Record<string, string> }
 
-export function childResults(
-  parent: FamilyTask,
-  children: FamilyTask[],
-): ChildResults | undefined {
+function stillWorking(working: FamilyTask[]): string {
+  if (!working.length) return ''
+  return `\n\nStill working: ${working.map(taskName).join(', ')}. Lander will wake you with their results.`
+}
+
+export function childResults(parentId: string, family: Family): ChildResults | undefined {
+  const parent = family.tasks.get(parentId)
+  if (!parent) return undefined
+  const children = childTasks(parentId, family)
   const sections: string[] = []
   const unread: [FamilyTask, Ride[]][] = []
   const attachments: Attachment[] = []
@@ -200,16 +229,16 @@ export function childResults(
     const last = rides.at(-1)
     if (!last) continue
     unread.push([child, rides])
-    const kept = rides.filter((r) => r === last || startedByParent(parent, child, r))
+    const kept = rides.filter((r) => r === last || startedBy(parent.id, child, r))
     const omitted = rides.length - kept.length
-    const parts = kept.map((r) => rideText(child, r))
+    const parts = kept.map((r) => `${replyLabel(parent.id, child, r)}\n${rideText(child, r)}`)
     if (omitted)
       parts.splice(
         -1,
         0,
         `(${omitted} other ${omitted === 1 ? 'turn' : 'turns'} not shown; \`lander view ${child.id} --messages all\` has them.)`,
       )
-    sections.push(`${taskHeader(child)}\n${parts.join('\n\n')}`)
+    sections.push(`From ${nameAndState(child)}.\n${parts.join('\n\n')}`)
     attachments.push(...kept.flatMap((r) => rideAttachments(child, r.id)))
     seen[child.id] = last.endedAt
   }
@@ -222,5 +251,6 @@ export function childResults(
         countLine(parent.id, child, rides, parent.childrenSeen?.[child.id] ?? ''),
       ),
   )
-  return { text, attachments, seen }
+  const working = children.filter((c) => !settled(c.id, family))
+  return { text: text + stillWorking(working), attachments, seen }
 }

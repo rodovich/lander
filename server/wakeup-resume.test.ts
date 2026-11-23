@@ -52,7 +52,7 @@ function seed(id: string, extra: Record<string, unknown>): Promise<void> {
 }
 
 const replied = (id: string, text: string) =>
-  `${id} replied to the message you sent with --await:\n\n${id} [paced]:\n${text}`
+  `${id} (${id}), now paced, replied to the message you sent with --await:\n\n${text}`
 
 async function readRaw(id: string): Promise<Record<string, unknown>> {
   return JSON.parse(await readFile(path.join(tasksDir, `${id}.json`), 'utf8'))
@@ -272,8 +272,12 @@ describe('a managed child', () => {
   })
 
   it('waits while a sibling is still riding', async () => {
+    const justNow = new Date().toISOString()
     await seed('barrier-parent', {})
-    await seed('barrier-done', managedBy('barrier-parent'))
+    await seed('barrier-done', {
+      ...managedBy('barrier-parent'),
+      rides: [{ id: 'r0', startedAt: justNow, endedAt: justNow, outcome: 'done' }],
+    })
     await seed('barrier-riding', {
       ...managedBy('barrier-parent'),
       rides: [{ id: 'r0', startedAt: AT }],
@@ -282,6 +286,22 @@ describe('a managed child', () => {
     await launchScheduled()
 
     expect(await childPrompts('barrier-parent')).toHaveLength(0)
+  })
+
+  it('stops waiting for a riding sibling once a result has waited long enough, and names it', async () => {
+    await seed('overdue-parent', {})
+    await seed('overdue-done', managedBy('overdue-parent'))
+    await seed('overdue-riding', {
+      ...managedBy('overdue-parent'),
+      rides: [{ id: 'r0', startedAt: AT }],
+    })
+
+    await launchScheduled()
+
+    await expectNotified('overdue-parent', 'children')
+    const prompt = await lastPrompt('overdue-parent')
+    expect(prompt).toContain('From overdue-done (overdue-done), now paced.')
+    expect(prompt).toContain('Still working: overdue-riding (overdue-riding).')
   })
 
   it('leaves a wedged parent wedged, and reaches its next turn', async () => {
@@ -502,7 +522,7 @@ describe('a notify delivery', () => {
   })
 
   it('says how to read a reply too long to include', async () => {
-    const long = 'x'.repeat(REPLIES_MAX_CHARS)
+    const long = 'x'.repeat(REPLIES_MAX_CHARS + 1)
     await seed('notify-long-launcher', {})
     await seed('notify-long-child', {
       items: [
@@ -526,6 +546,8 @@ describe('a notify delivery', () => {
     const prompt = await lastPrompt('notify-long-launcher')
     expect(prompt).not.toContain(long)
     expect(prompt).toContain('`lander view <id> --messages <N>`')
-    expect(prompt).toMatch(/^notify-long-child \[paced\]: 1 message, [\d,]+ characters$/m)
+    expect(prompt).toMatch(
+      /^notify-long-child \(notify-long-child\), now paced: 1 message, [\d,]+ characters$/m,
+    )
   })
 })

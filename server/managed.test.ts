@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   REPLIES_MAX_CHARS,
+  RESULTS_WAIT_MS,
   childResults,
   settled,
   unsettledChildren,
@@ -40,6 +41,8 @@ function task(id: string, rides: RideSpec[] = [], over: Partial<FamilyTask> = {}
   return { id, status: 'riding', rides: built as never, items, ...over }
 }
 
+const endOf = (t: FamilyTask) => Date.parse(t.rides!.at(-1)!.endedAt!)
+
 const fromParent = { task: 'P', via: 'launch' }
 const fromSibling = { task: 'B', via: 'send' }
 
@@ -54,11 +57,21 @@ function family(tasks: FamilyTask[], edges: Record<string, string[]>, over: Part
 }
 
 describe('childResults', () => {
-  it('includes rides the parent started plus the last', () => {
-    const a = task('A', [{ from: fromParent, text: 'joke' }, { from: fromSibling, text: 'iguana' }])
-    const r = childResults(task('P'), [a])!
-    expect(r.text).toContain('joke')
-    expect(r.text).toContain('iguana')
+  const results = (parent: FamilyTask, children: FamilyTask[]) =>
+    childResults(parent.id, family([parent, ...children], { [parent.id]: children.map((c) => c.id) }))
+
+  it('includes rides the parent started plus the last, each labelled with what started it', () => {
+    const a = task('A', [{ from: fromParent, text: 'joke' }, { from: fromSibling, text: 'iguana' }], {
+      title: 'Tell a joke',
+    })
+    const r = results(task('P'), [a])!
+    expect(r.text).toContain('From A (Tell a joke), now paced.\nIts reply to your message:\njoke')
+    expect(r.text).toContain('Its reply to a message from B:\niguana')
+  })
+
+  it("labels a reply to the user's message", () => {
+    const a = task('A', [{ from: fromParent, text: 'joke' }, { from: null, text: 'for you' }])
+    expect(results(task('P'), [a])!.text).toContain("Its reply to the user's message:\nfor you")
   })
 
   it('notes rides left out between them', () => {
@@ -67,7 +80,7 @@ describe('childResults', () => {
       { from: fromSibling, text: 'skipped' },
       { from: fromSibling, text: 'last' },
     ])
-    const r = childResults(task('P'), [a])!
+    const r = results(task('P'), [a])!
     expect(r.text).not.toContain('skipped')
     expect(r.text).toContain('1 other turn not shown')
   })
@@ -75,20 +88,25 @@ describe('childResults', () => {
   it('leaves out rides the parent has seen, and records what it delivers', () => {
     const a = task('A', [{ from: fromParent, text: 'old' }, { from: fromParent, text: 'new' }])
     const parent = task('P', [], { childrenSeen: { A: a.rides![0].endedAt! } })
-    const r = childResults(parent, [a])!
+    const r = results(parent, [a])!
     expect(r.text).not.toContain('old')
     expect(r.seen).toEqual({ A: a.rides![1].endedAt })
-    expect(childResults(task('P', [], { childrenSeen: r.seen }), [a])).toBeUndefined()
+    expect(results(task('P', [], { childrenSeen: r.seen }), [a])).toBeUndefined()
   })
 
   it('names a ride that ended without a reply', () => {
     const a = task('A', [{ from: fromParent, outcome: 'error' }])
-    expect(childResults(task('P'), [a])!.text).toContain('ended without a reply: error')
+    expect(results(task('P'), [a])!.text).toContain('ended without a reply: error')
   })
 
   it('marks a partial reply from a ride that was cut short', () => {
     const a = task('A', [{ from: fromParent, text: 'Let me start by', outcome: 'interrupted' }])
-    expect(childResults(task('P'), [a])!.text).toContain('cut short: interrupted')
+    expect(results(task('P'), [a])!.text).toContain('cut short: interrupted')
+  })
+
+  it('names a wedged child as wedged', () => {
+    const a = task('A', [{ from: fromParent, text: 'stuck' }], { status: 'wedged' })
+    expect(results(task('P'), [a])!.text).toContain('From A, now wedged.')
   })
 
   it('counts unread messages in place of replies too long to include', () => {
@@ -98,63 +116,102 @@ describe('childResults', () => {
       { from: null, text: 'by the user' },
       { from: fromParent, text: long },
     ])
-    const b = task('B', [{ from: fromParent, text: 'short' }])
+    const b = task('B', [{ from: fromParent, text: 'short' }], { title: 'Short one' })
     const parent = task('P', [], { childrenSeen: { A: a.rides![0].endedAt! } })
-    const r = childResults(parent, [a, b])!
+    const r = results(parent, [a, b])!
     expect(r.text).not.toContain(long)
     expect(r.text).toContain('lander view <id> --messages <N>')
-    expect(r.text).toMatch(/^A \[paced\]: 4 messages, [\d,]+ characters$/m)
-    expect(r.text).toMatch(/^B \[paced\]: 1 message, 5 characters$/m)
+    expect(r.text).toMatch(/^A, now paced: 4 messages, [\d,]+ characters$/m)
+    expect(r.text).toMatch(/^B \(Short one\), now paced: 1 message, 5 characters$/m)
     expect(r.seen).toEqual({ A: a.rides![2].endedAt, B: b.rides![0].endedAt })
   })
 
+  it('names the children still working, after the results, however long they are', () => {
+    const a = task('A', [{ from: fromParent, text: 'done' }])
+    const w = task('W', [{ from: fromParent, open: true }], { title: 'Slow one' })
+    const tail = '\n\nStill working: W (Slow one). Lander will wake you with their results.'
+    expect(results(task('P'), [a, w])!.text.endsWith(tail)).toBe(true)
+    const long = task('L', [{ from: fromParent, text: 'x'.repeat(REPLIES_MAX_CHARS) }])
+    expect(results(task('P'), [long, w])!.text.endsWith(tail)).toBe(true)
+    expect(results(task('P'), [a])!.text).not.toContain('Still working')
+  })
+
   it('leaves out a ride still running', () => {
-    expect(childResults(task('P'), [task('A', [{ from: fromParent, open: true }])])).toBeUndefined()
+    expect(results(task('P'), [task('A', [{ from: fromParent, open: true }])])).toBeUndefined()
   })
 })
 
 describe('wakeDue', () => {
   const done = () => task('A', [{ from: fromParent, text: 'done' }])
+  const riding = () => task('B', [{ from: fromParent, open: true }])
 
   it('wakes an idle parent once its children have settled', () => {
-    expect(wakeDue('P', family([task('P'), done()], { P: ['A'] }))).toBe(true)
+    const a = done()
+    expect(wakeDue('P', family([task('P'), a], { P: ['A'] }), endOf(a))).toBe(true)
   })
 
   it('waits for a child still riding', () => {
-    const b = task('B', [{ from: fromParent, open: true }])
-    expect(wakeDue('P', family([task('P'), done(), b], { P: ['A', 'B'] }))).toBe(false)
+    const a = done()
+    expect(wakeDue('P', family([task('P'), a, riding()], { P: ['A', 'B'] }), endOf(a))).toBe(false)
+  })
+
+  it('stops waiting for a child still riding once a settled child has waited long enough', () => {
+    const a = done()
+    const f = family([task('P'), a, riding()], { P: ['A', 'B'] })
+    expect(wakeDue('P', f, endOf(a) + RESULTS_WAIT_MS - 1)).toBe(false)
+    expect(wakeDue('P', f, endOf(a) + RESULTS_WAIT_MS)).toBe(true)
+  })
+
+  it('times a child from its last unread ride, not its first', () => {
+    const a = task('A', [{ from: fromParent, text: 'first' }, { from: fromSibling, text: 'again' }])
+    const f = family([task('P'), a, riding()], { P: ['A', 'B'] })
+    expect(wakeDue('P', f, Date.parse(a.rides![0].endedAt!) + RESULTS_WAIT_MS)).toBe(false)
+    expect(wakeDue('P', f, endOf(a) + RESULTS_WAIT_MS)).toBe(true)
+  })
+
+  it('does not wake for a child whose own child is still riding', () => {
+    const a = done()
+    const g = task('G', [{ from: { task: 'A', via: 'launch' }, open: true }])
+    const f = family([task('P'), a, g, riding()], { P: ['A', 'B'], A: ['G'] })
+    expect(wakeDue('P', f, endOf(a) + RESULTS_WAIT_MS)).toBe(false)
   })
 
   it('does not wake for a ride only the user started', () => {
     const a = task('A', [{ from: null, text: 'for the user' }])
-    expect(wakeDue('P', family([task('P'), a], { P: ['A'] }))).toBe(false)
+    expect(wakeDue('P', family([task('P'), a], { P: ['A'] }), endOf(a))).toBe(false)
   })
 
   it('treats a resumed ride as started by whoever started the ride before it', () => {
     const resumed = { from: { lander: 'restart' }, text: 'resumed' }
     const seenFirst = (a: FamilyTask) => task('P', [], { childrenSeen: { A: a.rides![0].endedAt! } })
     const forParent = task('A', [{ from: fromParent, text: 'first' }, resumed])
-    expect(wakeDue('P', family([seenFirst(forParent), forParent], { P: ['A'] }))).toBe(true)
+    expect(wakeDue('P', family([seenFirst(forParent), forParent], { P: ['A'] }), endOf(forParent))).toBe(true)
     const forUser = task('A', [{ from: null, text: 'first' }, resumed])
-    expect(wakeDue('P', family([seenFirst(forUser), forUser], { P: ['A'] }))).toBe(false)
+    expect(wakeDue('P', family([seenFirst(forUser), forUser], { P: ['A'] }), endOf(forUser))).toBe(false)
   })
 
   it.each(['wedged', 'landed'])('leaves a %s parent alone', (status) => {
-    expect(wakeDue('P', family([task('P', [], { status }), done()], { P: ['A'] }))).toBe(false)
+    const a = done()
+    expect(wakeDue('P', family([task('P', [], { status }), a], { P: ['A'] }), endOf(a))).toBe(false)
   })
 
   it('leaves a parent mid-turn alone', () => {
-    expect(wakeDue('P', family([task('P'), done()], { P: ['A'] }, { driving: (id) => id === 'P' }))).toBe(false)
+    const a = done()
+    expect(
+      wakeDue('P', family([task('P'), a], { P: ['A'] }, { driving: (id) => id === 'P' }), endOf(a)),
+    ).toBe(false)
   })
 
   it('leaves children the parent is waiting to see land out of the barrier', () => {
-    const b = task('B', [{ from: fromParent, open: true }])
-    expect(wakeDue('P', family([task('P', [], { waitingFor: ['B'] }), done(), b], { P: ['A', 'B'] }))).toBe(true)
+    const a = done()
+    const f = family([task('P', [], { waitingFor: ['B'] }), a, riding()], { P: ['A', 'B'] })
+    expect(wakeDue('P', f, endOf(a))).toBe(true)
   })
 
   it('stops once everything is seen', () => {
     const a = done()
-    expect(wakeDue('P', family([task('P', [], { childrenSeen: { A: a.rides![0].endedAt! } }), a], { P: ['A'] }))).toBe(false)
+    const f = family([task('P', [], { childrenSeen: { A: a.rides![0].endedAt! } }), a], { P: ['A'] })
+    expect(wakeDue('P', f, endOf(a) + RESULTS_WAIT_MS)).toBe(false)
   })
 })
 

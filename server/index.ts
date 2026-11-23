@@ -1096,7 +1096,7 @@ async function driveClaimedTask(project: Project, id: string): Promise<void> {
       let batch: string[] = []
       let atts: Attachment[] = []
       let revived: RevivedMarker | undefined
-      const children = await readManagedChildren(project, id)
+      const children = await readManagedFamily(project, id)
       await mutateTask(file, (t) => {
         if (t.queued && t.queued.length) {
           // A message queued during a turn that ended wedged or landed still gets
@@ -1437,15 +1437,20 @@ function managedAnswer(child: Task, endedAt: string): ManagedAnswer {
   return { child: child.id, endedAt, previousEndedAt: earlier.at(-1)?.endedAt ?? '' }
 }
 
-// Each project's managed children by parent, rebuilt by every sweep. A turn that
-// starts between sweeps can miss a new child, or all of them just after a restart;
-// what it missed stays unread, for a later turn or wake.
-const managedChildren = new Map<string, Map<string, string[]>>()
+// Each project's managed children by parent, and the tasks with a `send --await`
+// answer on the way, as of the last sweep. A turn that starts between sweeps can
+// miss a new child, or all of them just after a restart; what it missed stays
+// unread, for a later turn or wake. That turn's "Still working" list can also
+// be out of date by whatever changed since the sweep.
+const lastSweptFamilies = new Map<
+  string,
+  { edges: Map<string, string[]>; awaitingAnswer: Set<string> }
+>()
 
-async function readManagedChildren(project: Project, parent: string): Promise<Task[]> {
-  const ids = managedChildren.get(project.slug)?.get(parent) ?? []
-  const tasks = await Promise.all(ids.map((id) => readTask(project.dataDir, id)))
-  return tasks.filter((t): t is Task => !!t)
+async function readManagedFamily(project: Project, parent: string): Promise<Family | undefined> {
+  const swept = lastSweptFamilies.get(project.slug)
+  if (!swept?.edges.get(parent)?.length) return undefined
+  return readFamily(project, parent, swept.edges, swept.awaitingAnswer)
 }
 
 function markChildrenSeen(t: Task, seen: Record<string, string>): void {
@@ -1453,8 +1458,9 @@ function markChildrenSeen(t: Task, seen: Record<string, string>): void {
     if (at > (t.childrenSeen?.[child] ?? '')) (t.childrenSeen ??= {})[child] = at
 }
 
-function queueChildResults(t: Task, children: FamilyTask[], at: string): boolean {
-  const results = childResults(t, children)
+function queueChildResults(t: Task, family: Family | undefined, at: string): boolean {
+  const results =
+    family && childResults(t.id, { ...family, tasks: new Map(family.tasks).set(t.id, t) })
   if (!results) return false
   const event = pushEventItem(t, { eventKind: 'notified', title: t.title }, at)
   queueEventPrompt(t, event, results.text, at, { lander: 'children' }, results.attachments)
@@ -1566,18 +1572,18 @@ async function deliverChildResults(
   parent: string,
   edges: Map<string, string[]>,
   awaitingAnswer: Set<string>,
+  now: number,
 ): Promise<void> {
   const family = await readFamily(project, parent, edges, awaitingAnswer)
-  if (!wakeDue(parent, family)) return
+  if (!wakeDue(parent, family, now)) return
   // Its own work has ended, so the turn would only be stopped.
   if (await endedManager(project, family.tasks.get(parent) as Task)) return
-  const children = (edges.get(parent) ?? []).flatMap((id) => family.tasks.get(id) ?? [])
   let drive = false
   let claimed = false
   await mutateTask(path.join(project.dataDir, `${parent}.json`), (t) => {
     if (t.status !== 'riding' || t.runId || openRide(t) || t.queued?.length) return
     const at = new Date().toISOString()
-    drive = queueChildResults(t, children, at)
+    drive = queueChildResults(t, family, at)
     if (drive) t.updatedAt = at
   }, () => {
     if (drive) claimed = claimTaskRun(project, parent)
@@ -1806,9 +1812,9 @@ async function sweepOnce(): Promise<void> {
         void runWatch(project, id, task, task.watch)
     }
     // After the whole pass, since what it delivered changes who has settled.
-    managedChildren.set(project.slug, edges)
+    lastSweptFamilies.set(project.slug, { edges, awaitingAnswer })
     for (const parent of edges.keys())
-      await deliverChildResults(project, parent, edges, awaitingAnswer)
+      await deliverChildResults(project, parent, edges, awaitingAnswer, now)
   }
 }
 
