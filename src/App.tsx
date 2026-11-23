@@ -81,7 +81,7 @@ export function App() {
     beginTaskRemoval,
     finishTaskRemoval,
     admitTask,
-    hasLoadedRef,
+    tasksLoading,
     resolveTaskLink,
     taskLinks,
     taskLinksLoaded,
@@ -188,7 +188,7 @@ export function App() {
     orderedTasks,
     taskLinks,
     taskLinksLoaded,
-    hasLoadedRef,
+    loading: tasksLoading,
     setProject,
     setView,
     onNavigate: leavePanel,
@@ -295,6 +295,7 @@ export function App() {
           <ErrorBoundary label="the task list">
             <TaskList
               shape={listShape}
+              loading={tasksLoading}
               tasksEmpty={tasks.length === 0}
               hasProjects={projects.length > 0}
               view={view}
@@ -390,9 +391,7 @@ export function App() {
                 </ErrorBoundary>
               )}
             </TaskLinkProvider>
-          ) : (
-            <div className="placeholder">Select a task</div>
-          )}
+          ) : null}
         </div>
       </div>
     </>

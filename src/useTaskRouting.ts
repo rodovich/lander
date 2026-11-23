@@ -15,7 +15,7 @@ export function useTaskRouting({
   orderedTasks,
   taskLinks,
   taskLinksLoaded,
-  hasLoadedRef,
+  loading,
   setProject,
   setView,
   onNavigate,
@@ -30,7 +30,7 @@ export function useTaskRouting({
   // to a task this client hasn't loaded.
   taskLinks: TaskLink[]
   taskLinksLoaded: boolean
-  hasLoadedRef: { readonly current: boolean }
+  loading: boolean
   // Routing to a task in another project or pool switches the list to show it.
   setProject: Dispatch<SetStateAction<string>>
   setView: Dispatch<SetStateAction<TaskView>>
@@ -155,16 +155,17 @@ export function useTaskRouting({
   }, [routeToTask])
 
   // Mirror the effective selection into the URL as /<project>/<id>. Held
-  // off until tasks have loaded so a deep-linked task isn't clobbered before
-  // its project's tasks arrive. replaceState (not push) corrects the URL in
-  // place without adding spurious history entries.
+  // off while the current project's tasks are loading so a deep-linked task
+  // isn't clobbered and a project switch doesn't flash `/` before its list
+  // arrives. replaceState (not push) corrects the URL in place without adding
+  // spurious history entries.
   useEffect(() => {
-    if (!hasLoadedRef.current || pendingRouteKey) return
+    if (loading || pendingRouteKey) return
     const desired = current ? taskHref(current.projectSlug, current.id) : '/'
     if (window.location.pathname !== desired) {
       window.history.replaceState(null, '', desired)
     }
-  }, [current, hasLoadedRef, pendingRouteKey])
+  }, [current, loading, pendingRouteKey])
 
   return { selected, current, selectTask }
 }

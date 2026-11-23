@@ -100,6 +100,7 @@ function SectionHeader({
 // leave this pane still.
 export const TaskList = memo(function TaskList({
   shape,
+  loading = false,
   tasksEmpty,
   hasProjects,
   view,
@@ -118,6 +119,7 @@ export const TaskList = memo(function TaskList({
   onRequestMatches,
 }: {
   shape: TaskListShape
+  loading?: boolean
   // Whether the unfiltered task list is empty (distinguishes "No tasks yet"
   // from "No matching tasks").
   tasksEmpty: boolean
@@ -313,10 +315,15 @@ export const TaskList = memo(function TaskList({
             onFocusChange(false)
         }}
       >
-        {tasksEmpty && (
+        {loading && (
+          <li className="empty" role="status" aria-label="Loading">
+            <div className="spinner" aria-hidden />
+          </li>
+        )}
+        {!loading && tasksEmpty && (
           <li className="empty" role="presentation">No tasks yet</li>
         )}
-        {!tasksEmpty && orderedTasks.length === 0 && (
+        {!loading && !tasksEmpty && orderedTasks.length === 0 && (
           <li className="empty" role="presentation">No matching tasks</li>
         )}
         {taskRows.map((row, ri) => {

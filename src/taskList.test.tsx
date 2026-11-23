@@ -70,6 +70,13 @@ describe('TaskList empty states', () => {
     expect(html).toContain('No matching tasks')
     expect(html).not.toContain('No tasks yet')
   })
+
+  it('shows a bare spinner while loading instead of an empty message', () => {
+    const html = render([], { loading: true })
+    expect(html).toContain('class="spinner"')
+    expect(html).not.toContain('No tasks yet')
+    expect(html).not.toContain('No matching tasks')
+  })
 })
 
 describe('TaskList filters', () => {

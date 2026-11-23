@@ -77,6 +77,10 @@ export function useFencedTasks() {
       )
   }, [])
 
+  const clear = useCallback(() => {
+    setTasks((prev) => (prev.length === 0 ? prev : []))
+  }, [])
+
   return {
     tasks,
     tasksRef,
@@ -86,5 +90,6 @@ export function useFencedTasks() {
     finishTaskRemoval,
     admit,
     beginRefresh,
+    clear,
   }
 }

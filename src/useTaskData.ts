@@ -25,6 +25,9 @@ const PROJECTS_POLL_GAP_MS = 30_000
 // How long the search box must sit still before its query goes to the server.
 const SEARCH_SETTLE_MS = 150
 
+const EMPTY_TASKS: TaskWithProject[] = []
+const EMPTY_APP_TASKS: Set<string> = new Set()
+
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // The client's task data: the displayed task list and its polling, the open
@@ -41,7 +44,14 @@ export function useTaskData(
   initialProjectSlug = '',
   query = '',
 ) {
-  const { admit, beginRefresh, ...fencedTasks } = useFencedTasks()
+  const {
+    tasks: rawTasks,
+    tasksRef: _fencedTasksRef,
+    admit,
+    beginRefresh,
+    clear: clearTasks,
+    ...fencedTasks
+  } = useFencedTasks()
   // Active + archived links across every configured project, independent of
   // the displayed project filter and carrying no conversation data.
   const [taskLinks, setTaskLinks] = useState<TaskLink[]>([])
@@ -50,17 +60,19 @@ export function useTaskData(
   // producing flow decides when to refresh; the client just renders the latest
   // snapshot it was handed.
   const [telemetry, setTelemetry] = useState<FlowTelemetry>({})
-  const [appTasks, setAppTasks] = useState<Set<string>>(new Set())
+  const [appTasks, setAppTasks] = useState<Set<string>>(EMPTY_APP_TASKS)
   const [flows, setFlows] = useState<FlowMeta[]>([])
   const [projects, setProjects] = useState<Project[]>([])
+  const [projectsLoaded, setProjectsLoaded] = useState(false)
   // The project the navbar has open, whose tasks the list shows. Session-scoped
   // so it survives a reload but stays per-tab; reconciled against the live
   // project list once it loads (see the /api/projects effect).
   const [project, setProject] = useSessionState('lander:project', '')
 
-  // Whether the first tasks load has landed, for effects that must hold off
-  // until then (the URL sync, which would otherwise clobber a deep link).
-  const hasLoadedRef = useRef(false)
+  // The refreshScope whose tasks are currently displayed, or null when no
+  // scope is loaded. Comparing against refreshScope hides stale project data
+  // synchronously on the render that switches projects or pools.
+  const [loadedScope, setLoadedScope] = useState<string | null>(null)
 
   // Poll the project list, which changes when the server restarts onto an
   // edited config. Reconcile the open project against each new list: on the
@@ -73,6 +85,7 @@ export function useTaskData(
       fetch('/api/projects')
         .then((r) => r.json())
         .then((list: Project[]) => {
+          setProjectsLoaded(true)
           const sig = JSON.stringify(list)
           if (sig === last) return
           last = sig
@@ -221,7 +234,7 @@ export function useTaskData(
       setAppTasks(appTasks)
       setFlows(flows)
       setSearch(search)
-      hasLoadedRef.current = true
+      setLoadedScope(refreshScope)
       return detail && 'error' in detail ? detail.error : null
     } catch (error) {
       // A stale failure must not paint an error over a newer successful poll.
@@ -265,6 +278,10 @@ export function useTaskData(
       refreshOrderRef.current.invalidate()
       pollRef.current = null
       poll.stop()
+      watchedRef.current = null
+      setWatched(null)
+      setLoadedScope(null)
+      clearTasks()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load])
@@ -369,20 +386,28 @@ export function useTaskData(
     [linkIndex],
   )
 
+  const scopeReady = project !== '' && loadedScope === refreshScope
+  const tasksLoading = project === '' ? !projectsLoaded : !scopeReady
+  const tasks = scopeReady ? rawTasks : EMPTY_TASKS
+  const tasksRef = useRef(tasks)
+  tasksRef.current = tasks
+
   return {
     ...fencedTasks,
+    tasks,
+    tasksRef,
+    tasksLoading,
     telemetry,
-    appTasks,
+    appTasks: scopeReady ? appTasks : EMPTY_APP_TASKS,
     flows,
     projects,
     project,
     setProject,
     refresh,
     watchTask,
-    search,
+    search: scopeReady ? search : null,
     requestMatches,
     admitTask,
-    hasLoadedRef,
     resolveTaskLink,
     taskLinks,
     taskLinksLoaded,

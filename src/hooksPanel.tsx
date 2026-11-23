@@ -238,7 +238,11 @@ export function HooksPanel({
   slug: string
   onClose: () => void
 }) {
-  const [hooks, setHooks] = useState<ProjectHooks | null>(null)
+  const [hooksState, setHooksState] = useState<{
+    slug: string
+    data: ProjectHooks | null
+    error: string | null
+  } | null>(null)
   const [watchers, setWatchers] = useState<Watcher[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -253,13 +257,15 @@ export function HooksPanel({
       const loaded = await loadHooks(slug)
       if (slug !== slugRef.current) return
       if (!requestOrder.settle(request)) return
-      setHooks(loaded)
-      setError(null)
+      setHooksState({ slug, data: loaded, error: null })
     } catch (e) {
       if (slug !== slugRef.current) return
       if (!requestOrder.settle(request)) return
-      setHooks(null)
-      setError(e instanceof Error ? e.message : String(e))
+      setHooksState({
+        slug,
+        data: null,
+        error: e instanceof Error ? e.message : String(e),
+      })
     }
   }, [slug])
 
@@ -282,6 +288,7 @@ export function HooksPanel({
 
   const act = async (run: () => Promise<unknown>) => {
     setBusy(true)
+    setError(null)
     try {
       await run()
       await Promise.all([reload(), reloadWatchers()])
@@ -292,12 +299,17 @@ export function HooksPanel({
     }
   }
 
+  const currentHooks = hooksState?.slug === slug ? hooksState : null
+  const hooks = currentHooks?.data ?? null
+  const hooksError = currentHooks?.error ?? null
+  const shownError = hooksError ?? error
+
   return (
     <>
       <PanelHeader title="Hooks" onClose={onClose} />
       <div className="hooks-panel">
-        {error && <div className="error">{error}</div>}
-        {hooks && (
+        {shownError && <div className="error">{shownError}</div>}
+        {hooks ? (
           <>
             <HooksList
               hooks={hooks}
@@ -312,6 +324,8 @@ export function HooksPanel({
               onSave={(ref) => void act(() => setTrustedBranch(slug, ref))}
             />
           </>
+        ) : (
+          !hooksError && <div className="spinner" aria-hidden />
         )}
         {watchers.length > 0 && (
           <WatcherSettings
