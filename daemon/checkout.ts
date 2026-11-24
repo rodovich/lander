@@ -41,6 +41,17 @@ export function existingCheckout(root: string, taskId: string): string | undefin
 // Runs git in `cwd`, resolving with its stdout.
 export type Git = (cwd: string, args: string[]) => Promise<string>
 
+class GitError extends Error {
+  constructor(
+    message: string,
+    readonly code: number | string | null | undefined,
+    readonly stderr: string,
+    readonly killed: boolean,
+  ) {
+    super(message)
+  }
+}
+
 // A Git that kills a command still running after `timeoutMs`; 0 never does.
 export const gitWithin =
   (timeoutMs: number): Git =>
@@ -51,13 +62,39 @@ export const gitWithin =
         ['-C', cwd, ...args],
         { maxBuffer: 1 << 20, timeout: timeoutMs },
         (err, out, stderr) => {
-          if (err) reject(new Error(String(stderr).trim() || err.message))
-          else resolve(String(out))
+          if (err) {
+            const text = String(stderr).trim()
+            reject(new GitError(text || err.message, err.code, text, Boolean(err.killed)))
+          } else resolve(String(out))
         },
       )
     })
 
 export const gitRun: Git = gitWithin(0)
+
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+function isEmptyExitOne(e: unknown): boolean {
+  return e instanceof GitError && !e.killed && e.code === 1 && !e.stderr
+}
+
+async function gitOrUndefined(
+  cwd: string,
+  args: string[],
+  git: Git,
+): Promise<string | undefined> {
+  try {
+    return (await git(cwd, args)).trim() || undefined
+  } catch (e) {
+    if (isEmptyExitOne(e)) return undefined
+    throw e
+  }
+}
+
+const headCommit = (cwd: string, git: Git) =>
+  gitOrUndefined(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], git)
+
+const unbornLock = createTaskLocks()
 
 // Make sure the task's checkout exists. `-f` overrides only a registered entry
 // whose directory has gone missing (deleted by hand); with `--detach` there is no
@@ -73,7 +110,21 @@ export async function ensureCheckout(
     if (isWorktree(dir)) return dir
     throw new Error(`${dir} exists but is not a git worktree; move it aside to let this task run`)
   }
-  await git(root, ['worktree', 'add', '--quiet', '-f', '--detach', dir])
+  if (await headCommit(root, git)) {
+    await git(root, ['worktree', 'add', '--quiet', '-f', '--detach', dir])
+    return dir
+  }
+  await unbornLock(root, async () => {
+    if (await headCommit(root, git)) {
+      await git(root, ['worktree', 'add', '--quiet', '-f', '--detach', dir])
+      return
+    }
+    const defaultBranch = (await git(root, ['symbolic-ref', '--short', 'HEAD'])).trim()
+    const porcelain = await git(root, ['worktree', 'list', '--porcelain'])
+    const inUse = porcelain.split('\n').includes(`branch refs/heads/${defaultBranch}`)
+    const modeArgs = inUse ? ['--orphan'] : ['--orphan', '-b', defaultBranch]
+    await git(root, ['worktree', 'add', '--quiet', '-f', ...modeArgs, dir])
+  })
   return dir
 }
 
@@ -195,12 +246,12 @@ export async function checkoutReport(
 // A fetched upstream may include commits the task started from that the main
 // checkout hasn't incorporated yet. Keep local commits authoritative when the
 // main checkout and its upstream have diverged.
-async function checkoutComparisonHead(root: string, git: Git): Promise<string> {
+async function checkoutComparisonHead(root: string, git: Git): Promise<string | undefined> {
   let revisions: string[]
   try {
     revisions = (await git(root, ['rev-parse', 'HEAD', '@{upstream}'])).trim().split('\n')
   } catch {
-    return (await git(root, ['rev-parse', 'HEAD'])).trim()
+    return headCommit(root, git)
   }
   const [head, upstream] = revisions
   const counts = (await git(root, ['rev-list', '--left-right', '--count', `${head}...${upstream}`]))
@@ -209,28 +260,9 @@ async function checkoutComparisonHead(root: string, git: Git): Promise<string> {
   return counts[0] === '0' ? upstream : head
 }
 
-async function checkoutChanges(
-  root: string,
-  dir: string,
-  git: Git,
-): Promise<Pick<CheckoutReport, 'files' | 'split'>> {
-  const main = await checkoutComparisonHead(root, git)
-  // The agent may commit while these run; reading HEAD once keeps the
-  // commit-side counts consistent with each other.
-  const head = (await git(dir, ['rev-parse', 'HEAD'])).trim()
-  const base = (await git(dir, ['merge-base', head, main])).trim()
-  // `--no-optional-locks` keeps the diff from rewriting the index, which an
-  // agent's next turn may be using.
-  const numstat = async (...revs: string[]) =>
-    parseNumstat(await git(dir, ['--no-optional-locks', 'diff', '--numstat', '-z', ...revs]))
-  const [all, committed, uncommittedTracked, commits, untrackedPaths] = await Promise.all([
-    numstat(base),
-    numstat(base, head),
-    numstat(head),
-    git(dir, ['rev-list', '--count', `${base}..${head}`]),
-    git(dir, ['ls-files', '--others', '--exclude-standard', '-z']),
-  ])
-  const untracked = (
+async function readUntracked(dir: string, git: Git): Promise<ChangedFile[]> {
+  const untrackedPaths = await git(dir, ['ls-files', '--others', '--exclude-standard', '-z'])
+  return (
     await Promise.all(
       untrackedPaths
         .split('\0')
@@ -238,6 +270,42 @@ async function checkoutChanges(
         .map((p) => untrackedFile(dir, p)),
     )
   ).flatMap((f) => f ?? [])
+}
+
+async function checkoutChanges(
+  root: string,
+  dir: string,
+  git: Git,
+): Promise<Pick<CheckoutReport, 'files' | 'split'>> {
+  // `--no-optional-locks` keeps the diff from rewriting the index, which an
+  // agent's next turn may be using.
+  const numstat = async (...revs: string[]) =>
+    parseNumstat(await git(dir, ['--no-optional-locks', 'diff', '--numstat', '-z', ...revs]))
+  // The agent may commit while these run; reading HEAD once keeps the
+  // commit-side counts consistent with each other.
+  const head = await headCommit(dir, git)
+  if (!head) {
+    const [uncommittedTracked, untracked] = await Promise.all([
+      numstat(EMPTY_TREE),
+      readUntracked(dir, git),
+    ])
+    const uncommitted = byPath([...uncommittedTracked, ...untracked])
+    return {
+      files: uncommitted,
+      split: { commits: 0, committed: [], uncommitted },
+    }
+  }
+  const main = await checkoutComparisonHead(root, git)
+  const base = main ? await gitOrUndefined(dir, ['merge-base', head, main], git) : undefined
+  const diffBase = base ?? EMPTY_TREE
+  const revRange = base ? `${base}..${head}` : head
+  const [all, committed, uncommittedTracked, commits, untracked] = await Promise.all([
+    numstat(diffBase),
+    numstat(diffBase, head),
+    numstat(head),
+    git(dir, ['rev-list', '--count', revRange]),
+    readUntracked(dir, git),
+  ])
   return {
     files: byPath([...all, ...untracked]),
     split: {
