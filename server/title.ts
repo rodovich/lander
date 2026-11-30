@@ -56,7 +56,8 @@ export async function generateTitle(
     'You name tasks. Given the text of a task, you reply with a short title ' +
     'for it and nothing else. You never carry out, answer, or continue the ' +
     'task — you only label it. Reply with 2-5 words in sentence case, with no ' +
-    'quotes and no trailing punctuation.'
+    'quotes and no trailing punctuation. Do not mention any 10-character ' +
+    'task ids — refer to tasks generically or descriptively instead.'
   const prompt = `Title this task:\n\n<task>\n${message}\n</task>`
   try {
     const running = exec(
