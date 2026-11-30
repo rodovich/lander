@@ -9,7 +9,6 @@ import {
   agyProjectId,
   makeFlow,
   meta,
-  normalizeAgyRule,
   onGrant,
   onStatus,
   agyRepromptMessage,
@@ -1024,33 +1023,5 @@ it('emits intermediate text, terminal tool errors, and does not duplicate concat
   expect(steps(driven.events).filter((step) => step.kind === 'text').map((step) => step.text)).toEqual(['Checking now', 'Finished'])
   expect(steps(driven.events)).toContainEqual(expect.objectContaining({ kind: 'tool_result', isError: true, text: 'Command failed' }))
   expect(driven.events).toContainEqual(expect.objectContaining({ kind: 'update', finalText: 'Finished' }))
-})
-
-it('normalizes glob-style command rules in normalizeAgyRule and onGrant', async () => {
-  expect(normalizeAgyRule('command(git *)')).toBe('command(git)')
-  expect(normalizeAgyRule('command(git:*)')).toBe('command(git)')
-  expect(normalizeAgyRule('command(npm test *)')).toBe('command(npm test)')
-  expect(normalizeAgyRule('command(*)')).toBe('command(*)')
-  expect(normalizeAgyRule('write_file(/tmp/*)')).toBe('write_file(/tmp/*)')
-
-  const rootDir = path.join(geminiConfigDir, 'workspace-glob')
-  mkdirSync(rootDir, { recursive: true })
-  await onGrant(undefined, {
-    projectPath: rootDir,
-    rule: 'command(git *)',
-    geminiConfigDir,
-  })
-  await onGrant(undefined, {
-    projectPath: rootDir,
-    rule: 'command(git:*)',
-    geminiConfigDir,
-  })
-  const projectConfig = JSON.parse(
-    readFileSync(agyProjectFile(rootDir, geminiConfigDir), 'utf8'),
-  )
-  expect(projectConfig.permissionGrants.permissionGrants.allow).toEqual([
-    'command(lander)',
-    'command(git)',
-  ])
 })
 
