@@ -126,16 +126,13 @@ retry of that session can work, so each flow detects the loss and ends the
 turn with `cause: 'session-lost'`. The server then relaunches the task on the
 same flow, as "Relaunch and retry" would, and gives the reason on the relaunch
 divider. Each CLI says it differently (confirmed Claude 2.1.327, Codex 0.169,
-agy 1.5.11):
+agy 1.5.20):
 
 | CLI | Resuming a session it doesn't have |
 |---|---|
 | Claude | exits 1; the result's `errors` reads `No conversation found with session ID: …` |
 | Codex | exits 1 with nothing on stdout; stderr reads `… no rollout found for thread id …` |
-| agy | warns on stderr, starts a new conversation under a new id, and exits 0 |
-
-Because agy carries on, its flow stops agy at the first event naming a
-different conversation id, before the agent works without its history.
+| agy | exits 1; the result has `status` `ERROR` and `error` `conversation "…" not found` |
 
 **Retrying at a reset.** When a turn fails, the retry ask can offer to retry when
 usage resets. Claude's stream reports outright that a limit refused the turn

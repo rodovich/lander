@@ -575,7 +575,6 @@ async function reduceAgy(
   let pendingText: number | undefined
   let lastText = ''
   let conversationId = sessionId
-  let awaitingResumedId = sessionId !== undefined
   let producedOutput = false
   let lastStepDone = false
   let maxStep = -1
@@ -623,17 +622,15 @@ async function reduceAgy(
       ? envelope.step_update
       : envelope.event === 'result' ? envelope.result : envelope
     if (!event) continue
+    if (
+      envelope.event === 'result' && sessionId !== undefined &&
+      event.status === 'ERROR' && event.error === `conversation "${sessionId}" not found`
+    ) {
+      const exitCode = await child.exit
+      await collectStderr
+      return { exitCode, stderr, refusals: [], producedOutput: false, lostConversation: true }
+    }
     if (typeof event.conversation_id === 'string' && event.conversation_id) {
-      // agy answers a --conversation id it can't find by starting a new
-      // conversation, saying so only on stderr. Stop it as soon as the new id
-      // shows, so the agent doesn't work on without the history.
-      if (awaitingResumedId && event.conversation_id !== sessionId) {
-        child.kill()
-        const exitCode = await child.exit
-        await collectStderr
-        return { exitCode, stderr, refusals: [], producedOutput: false, lostConversation: true }
-      }
-      awaitingResumedId = false
       if (event.conversation_id !== conversationId) {
         conversationId = event.conversation_id
         ctx.state.set(['sessionId'], conversationId)

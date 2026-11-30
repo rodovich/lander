@@ -211,17 +211,25 @@ it('does not use old context sizes when a task with no conversation starts one',
   })
 })
 
-it('stops agy and reports the session lost when it starts a new conversation instead of resuming', async () => {
-  const warning = 'warning: conversation "lost-conversation" not found'
-  const g = fixture([[init('unwanted-replacement'), response(1, 'Hi')]], { sessionId: 'lost-conversation' })
-  g.stderrChunks = [`${warning}\n`]
+it('reports the session lost when agy cannot find the conversation to resume', async () => {
+  const error = 'conversation "lost-conversation" not found'
+  const flowState = {
+    sessionId: 'lost-conversation',
+    threadUsage: { input: 100, cacheRead: 50, output: 5, cacheCreation: 0 },
+  }
+  const g = fixture([[result({
+    conversation_id: 'lost-conversation', status: 'ERROR', response: '', error, num_turns: 0,
+    usage: { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 0 },
+    finished_reason: 'error',
+  })]], flowState)
+  g.stderrChunks = [`error: ${error}\n`]
+  g.exitCode = 1
   const driven = await driveFlow(g, flow())
   expect(driven.spawns).toHaveLength(1)
   expect(driven.spawns[0].args).toEqual(expect.arrayContaining(['--conversation', 'lost-conversation']))
-  expect(driven.spawns[0].child.killed).toBe(true)
-  expect(driven.result).toEqual({ exitCode: 1, stderr: warning, cause: 'session-lost' })
+  expect(driven.result).toEqual({ exitCode: 1, stderr: `error: ${error}`, cause: 'session-lost' })
   expect(steps(driven.events)).toEqual([])
-  expect(applyEvents(goldenInput(g).start, driven.events).flowState).toEqual({ sessionId: 'lost-conversation' })
+  expect(applyEvents(goldenInput(g).start, driven.events).flowState).toEqual(flowState)
 })
 
 it('groups each response with the tool calls it made', async () => {
