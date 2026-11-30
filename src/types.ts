@@ -1,4 +1,5 @@
 import type { ContextAction, ContextDetails } from '../shared/context'
+import type { CacheMiss } from '../shared/stream'
 
 export type TokenUsage = {
   input: number
@@ -8,7 +9,7 @@ export type TokenUsage = {
   model?: string
   effort?: string
   costUsd?: number
-  cacheMiss?: { reason: string; missedTokens: number }
+  cacheMiss?: CacheMiss
 }
 
 export type Attachment = { id: string; name: string; mime: string; size: number }

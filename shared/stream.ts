@@ -72,5 +72,5 @@ export type Usage = {
 
 export type CacheMiss = {
   reason: string
-  missedTokens: number
+  missedTokens?: number
 }

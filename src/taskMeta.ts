@@ -190,6 +190,7 @@ export function usageBreakdown(task: Task): {
   const time = (ms: number | undefined) =>
     ms === undefined ? NO_VALUE : formatDuration(ms)
   const miss = turn?.cacheMiss
+  const missedTokens = miss?.missedTokens
   return {
     groups: [
       [
@@ -219,8 +220,8 @@ export function usageBreakdown(task: Task): {
       ],
     ],
     cacheMiss: miss
-      ? `cache miss: ${miss.reason.replaceAll('_', ' ')} ` +
-        `(${miss.missedTokens.toLocaleString()} tokens missed)`
+      ? `cache miss: ${miss.reason.replaceAll('_', ' ')}` +
+        (missedTokens ? ` (${tokens(missedTokens)} tokens missed)` : '')
       : undefined,
   }
 }

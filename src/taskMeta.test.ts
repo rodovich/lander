@@ -285,6 +285,18 @@ describe('usageBreakdown', () => {
     )
   })
 
+  it.each([
+    { reason: 'previous_message_not_found' },
+    { reason: 'previous_message_not_found', missedTokens: 0 },
+  ])('shows only the reason for a missing count in $reason ($missedTokens)', (miss) => {
+    const { cacheMiss } = usageBreakdown(
+      withRides([
+        { id: 'r1', startedAt: '…', endedAt: '…', usage: usage({ cacheMiss: miss }) },
+      ]),
+    )
+    expect(cacheMiss).toBe('cache miss: previous message not found')
+  })
+
   it('has no note when the turn’s cache was clean', () => {
     expect(
       usageBreakdown(

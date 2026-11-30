@@ -888,6 +888,22 @@ describe('reduceStreamLine', () => {
     })
   })
 
+  it('keeps the cache-miss reason when the diagnostic omits the count', () => {
+    const r = reduceStreamLine(
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          id: 'msg_abc',
+          content: [{ type: 'text', text: 'hi' }],
+          usage: { input_tokens: 2, output_tokens: 3 },
+          diagnostics: { cache_miss_reason: { type: 'previous_message_not_found' } },
+        },
+      }),
+      AT,
+    )
+    expect(r.usage?.cacheMiss).toStrictEqual({ reason: 'previous_message_not_found' })
+  })
+
   it('ignores a subagent inference cache-miss diagnostic', () => {
     // A subagent runs its own (fresh) prompt, so its first inference always
     // misses — recording it would drown out the session's own signal.

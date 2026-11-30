@@ -224,10 +224,9 @@ export function reduceStreamLine(
       if (!parentToolUseId && miss && typeof miss.type === 'string') {
         usage.cacheMiss = {
           reason: miss.type,
-          missedTokens:
-            typeof miss.cache_missed_input_tokens === 'number'
-              ? miss.cache_missed_input_tokens
-              : 0,
+          ...(typeof miss.cache_missed_input_tokens === 'number'
+            ? { missedTokens: miss.cache_missed_input_tokens }
+            : {}),
         }
       }
     }
