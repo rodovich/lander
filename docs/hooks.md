@@ -1,8 +1,7 @@
 # Task hooks
 
 A task hook is a JavaScript module committed to a project's repository that
-lander runs when one of that project's tasks lands, wedges, ends a ride, or is
-archived. Write
+lander runs when one of that project's tasks lands, wedges, or ends a ride. Write
 or change one only when the user asks for it: an approved hook runs unattended,
 as the user, with full access to their machine.
 
