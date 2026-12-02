@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { uiHeaders } from './api'
 import { unreadMarker } from './readMarker'
 import { taskKeyOf } from './taskRef'
+import { taskFamilies } from './taskRows'
 import type { TaskAction } from './taskActions'
 import type { TaskMutationHandle, TaskPatch } from './taskMutationFence'
 import type { TaskWithProject } from './types'
@@ -145,12 +146,18 @@ export function useTaskActions(opts: {
 
   // Archive (or restore) a task by moving it between the project's tasks/ and
   // archived/ dirs. The list shows only active tasks or only archived ones, so
-  // either move takes the row out of the current view: drop it through the
-  // fence, so a poll issued before the move can't bring it back, and reinstate
-  // it if the move fails. Throws the failure for the caller to report.
+  // either move takes the rows out of the current view — the task's and those
+  // of its managed tasks, and theirs, which the server moves with it. Drop them
+  // through the fence, so a poll issued before the move can't bring them back,
+  // and reinstate them if the move fails. Throws the failure for the caller to
+  // report.
   const moveTask = useCallback(
     async (task: TaskWithProject, archived: boolean) => {
-      const removal = beginTaskRemoval(task)
+      const { childrenOf } = taskFamilies(tasksRef.current)
+      const moving = [task]
+      for (let i = 0; i < moving.length; i++)
+        moving.push(...(childrenOf.get(taskKeyOf(moving[i])) ?? []))
+      const removals = moving.map(beginTaskRemoval)
       try {
         const r = await fetch(
           `/api/${task.projectSlug}/tasks/${task.id}/archive`,
@@ -164,13 +171,13 @@ export function useTaskActions(opts: {
           const body = await r.json().catch(() => ({}))
           throw new Error(body.error ?? r.statusText)
         }
-        finishTaskRemoval(removal, true)
+        for (const removal of removals) finishTaskRemoval(removal, true)
       } catch (err) {
-        finishTaskRemoval(removal, false)
+        for (const removal of removals) finishTaskRemoval(removal, false)
         throw err
       }
     },
-    [beginTaskRemoval, finishTaskRemoval],
+    [tasksRef, beginTaskRemoval, finishTaskRemoval],
   )
 
   const archiveTask = useCallback(
@@ -188,9 +195,8 @@ export function useTaskActions(opts: {
   // Archive a whole section's tasks at once (the section header's kebab). The
   // caller resolves the section to its target tasks — a status, or a single
   // status+date bucket. Moves them all in parallel, each fenced on its own, so
-  // any that fail come back while the rest stay archived. Only offered for
-  // non-riding sections (a riding task has a live run the server won't
-  // archive), so every target is archivable.
+  // any that fail come back while the rest stay archived. The targets are the
+  // ones canArchive offers.
   const archiveSection = useCallback(
     async (targets: TaskWithProject[]) => {
       if (targets.length === 0) return

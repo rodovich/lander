@@ -916,9 +916,10 @@ async function sendTask(args) {
 }
 
 // `lander archive <id...> [--restore]` — move one or more tasks out of the list
-// into the project's archived/ dir (or back, with --restore). Archiving needs a
-// non-riding task; the server rejects a riding one, and looks each id up in the
-// pool the direction implies — active to archive, archived to restore.
+// into the project's archived/ dir (or back, with --restore). The server takes
+// only tasks the caller launched and no task manages, refuses a riding one, and
+// looks each id up in the pool the direction implies — active to archive,
+// archived to restore.
 async function archiveTask(args) {
   let restore = false
   const pos = []

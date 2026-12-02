@@ -25,9 +25,9 @@ export type TaskActionOption = {
 }
 
 // What a task offers right now: only the actions that would be both *visible
-// and enabled* for its current status, so e.g. a landed task offers
-// Wedge/Un-land/Archive but not Land, and an archived one collapses to a single
-// Restore. The rules, action by action:
+// and enabled* for its current status, so e.g. a landed task offers Un-land but
+// not Land, and an archived one collapses to a single
+// Restore, or to nothing when a task manages it. The rules, action by action:
 //
 //  - launch:     a scheduled task (scheduledFor set, paced or wedged), to run it early
 //  - wedge:      any task not already wedged
@@ -37,12 +37,13 @@ export type TaskActionOption = {
 //  - unland:     a landed task, to clear the land without waking it
 //  - copyId:     any task, to copy its id to the clipboard
 //  - markUnread: any task that isn't already showing unviewed updates
-//  - archive:    any non-riding task (a riding one has a live run the server won't archive)
+//  - archive:    see canArchive
+//  - restore:    an archived task that no task manages
 //
 // In menu order: every status action ahead of every other one.
 export function availableTaskActions(task: TaskWithProject): TaskActionOption[] {
   if (task.archived)
-    return [{ action: 'restore', label: 'Restore', group: 'status' }]
+    return task.managed ? [] : [{ action: 'restore', label: 'Restore', group: 'status' }]
   const options: TaskActionOption[] = []
   const status = (action: TaskAction, label: string) =>
     options.push({ action, label, group: 'status' })
@@ -56,6 +57,12 @@ export function availableTaskActions(task: TaskWithProject): TaskActionOption[] 
   if (task.status === 'landed') status('unland', 'Un-land')
   other('copyId', 'Copy ID')
   if (!isUnread(task)) other('markUnread', 'Mark unread')
-  if (task.status !== 'riding') other('archive', 'Archive')
+  if (canArchive(task)) other('archive', 'Archive')
   return options
+}
+
+// Whether to offer archiving an active task: not a riding one, which has a live
+// run, and not a managed one, which moves only along with the task managing it.
+export function canArchive(task: TaskWithProject): boolean {
+  return task.status !== 'riding' && !task.managed
 }

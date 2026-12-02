@@ -64,6 +64,12 @@ describe('availableTaskActions', () => {
     ])
   })
 
+  // A managed task moves only with the task managing it.
+  it('withholds Archive and Restore from a managed task', () => {
+    expect(actions({ managed: true, spawnedBy: 'parent' })).not.toContain('archive')
+    expect(actions({ managed: true, spawnedBy: 'parent', archived: true })).toEqual([])
+  })
+
   // The menu rules a line wherever the group changes, so the status actions
   // must all come first or it would draw more than one.
   it('groups the status changes ahead of everything else', () => {

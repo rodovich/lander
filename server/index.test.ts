@@ -1354,12 +1354,13 @@ describe('the launch', () => {
 describe('privileged paths by principal', () => {
   afterEach(() => clearHookRunState())
 
-  const seedTask = (
+  const seedTask = async (
     id: string,
     over: Record<string, unknown> = {},
     taskDirectory = tasksDir,
-  ) =>
-    writeFile(
+  ) => {
+    await mkdir(taskDirectory, { recursive: true })
+    await writeFile(
       path.join(taskDirectory, `${id}.json`),
       JSON.stringify({
         id,
@@ -1374,6 +1375,7 @@ describe('privileged paths by principal', () => {
         ...over,
       }),
     )
+  }
 
   const taskAuth = (id: string, token = `token-${id}`) => ({
     'x-lander-task': id,
@@ -1689,6 +1691,100 @@ describe('privileged paths by principal', () => {
       expect(await res.json()).toEqual({ error: `cannot pace a ${status} task` })
       expect(await readTaskField(childId, 'status')).toBe(status)
     }
+  })
+
+  const archive = (id: string, headers: Record<string, string>, archived = true) =>
+    app.request(`/api/${slug}/tasks/${id}/archive`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ archived }),
+    })
+  const archivedDir = () => path.join(dataRoot, 'archived')
+  const poolOf = async (id: string) =>
+    (await readdir(archivedDir()).catch((): string[] => [])).includes(`${id}.json`)
+      ? 'archived'
+      : (await readdir(tasksDir)).includes(`${id}.json`)
+        ? 'tasks'
+        : 'missing'
+  const ui = { 'x-lander-ui-token': UI_TOKEN }
+  const managedBy = (parent: string) => ({
+    managed: true, spawnedBy: parent, spawnedByProject: slug,
+  })
+
+  it('lets a task archive and restore only the independent tasks it launched', async () => {
+    await seedTask('arc-launcher')
+    await seedTask('arc-mine', { spawnedBy: 'arc-launcher', spawnedByProject: slug, status: 'landed' })
+    await seedTask('arc-other', { status: 'landed' })
+
+    const other = await archive('arc-other', taskAuth('arc-launcher'))
+    expect(other.status).toBe(403)
+    expect(await other.json()).toEqual({ error: 'a task may only archive tasks it launched' })
+    expect(await poolOf('arc-other')).toBe('tasks')
+
+    expect((await archive('arc-mine', taskAuth('arc-launcher'))).status).toBe(200)
+    expect(await poolOf('arc-mine')).toBe('archived')
+    expect((await archive('arc-mine', taskAuth('arc-launcher'), false)).status).toBe(200)
+    expect(await poolOf('arc-mine')).toBe('tasks')
+
+    expect((await archive('arc-other', ui)).status).toBe(200)
+    const restore = await archive('arc-other', taskAuth('arc-launcher'), false)
+    expect(restore.status).toBe(403)
+    expect(await restore.json()).toEqual({ error: 'a task may only restore tasks it launched' })
+    expect(await poolOf('arc-other')).toBe('archived')
+  })
+
+  it('archives and restores a task’s managed tasks, and theirs, with it', async () => {
+    await seedTask('fam-parent', { status: 'landed' })
+    await seedTask('fam-child', { ...managedBy('fam-parent'), status: 'landed' })
+    await seedTask('fam-grandchild', { ...managedBy('fam-child'), status: 'wedged' })
+    await seedTask('fam-independent', { spawnedBy: 'fam-parent', spawnedByProject: slug })
+
+    expect((await archive('fam-parent', ui)).status).toBe(200)
+    expect(await poolOf('fam-child')).toBe('archived')
+    expect(await poolOf('fam-grandchild')).toBe('archived')
+    expect(await poolOf('fam-independent')).toBe('tasks')
+
+    expect((await archive('fam-parent', ui, false)).status).toBe(200)
+    for (const id of ['fam-parent', 'fam-child', 'fam-grandchild'])
+      expect(await poolOf(id)).toBe('tasks')
+  })
+
+  it('refuses archiving or restoring a managed task by itself', async () => {
+    await seedTask('solo-parent', { status: 'landed' })
+    await seedTask('solo-child', { ...managedBy('solo-parent'), status: 'landed' })
+    for (const headers of [ui, taskAuth('solo-parent')]) {
+      const res = await archive('solo-child', headers)
+      expect(res.status).toBe(409)
+      expect(await res.json()).toEqual({
+        error: 'task solo-child is managed by task solo-parent, so it is archived along with that task',
+      })
+      expect(await poolOf('solo-child')).toBe('tasks')
+    }
+
+    expect((await archive('solo-parent', ui)).status).toBe(200)
+    const restore = await archive('solo-child', ui, false)
+    expect(restore.status).toBe(409)
+    expect(await restore.json()).toEqual({
+      error: 'task solo-child is managed by task solo-parent, so it is restored along with that task',
+    })
+    expect(await poolOf('solo-child')).toBe('archived')
+  })
+
+  it('refuses to archive a task while a managed task under it is riding, moving nothing', async () => {
+    await seedTask('busy-parent', { status: 'landed' })
+    await seedTask('busy-child', { ...managedBy('busy-parent'), status: 'landed' })
+    await seedTask('busy-grandchild', {
+      ...managedBy('busy-child'),
+      runId: 'run-busy',
+      rides: [{ id: 'run-busy', startedAt: AT }],
+    })
+    const res = await archive('busy-parent', ui)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({
+      error: 'cannot archive a task while task busy-grandchild, which it manages, is riding',
+    })
+    for (const id of ['busy-parent', 'busy-child', 'busy-grandchild'])
+      expect(await poolOf(id)).toBe('tasks')
   })
 
   // Gated ahead of the daemon lookup, so the refusal holds even with no daemon

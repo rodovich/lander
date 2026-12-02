@@ -238,4 +238,16 @@ describe('TaskList section headers', () => {
     ).not.toContain('section-menu')
     expect(render([task({ status: 'landed' })])).toContain('section-menu')
   })
+
+  // A search lists managed tasks in the sections, but they move only with the
+  // task managing them.
+  it('offers no archive menu on a section holding only managed tasks', () => {
+    const parent = task({ id: 'p', title: 'Parent', status: 'paced' })
+    const child = task({
+      id: 'c', title: 'Needle child', status: 'landed', managed: true, spawnedBy: 'p',
+    })
+    const html = render([parent, child], {}, 'inbox', 'needle')
+    expect(html).toContain('task-group-header status landed')
+    expect(html).not.toContain('section-menu')
+  })
 })

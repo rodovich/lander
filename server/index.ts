@@ -1035,13 +1035,14 @@ function claimTaskRun(project: Project, id: string): boolean {
   return true
 }
 
+// A run is being dispatched or is live. `running` covers the moment before the
+// daemon connection hands back a runId.
+function hasLiveRun(slug: string, id: string, task: Task): boolean {
+  return running.has(taskKey(slug, id)) || !!task.runId || !!openRide(task)
+}
+
 function inFlight(slug: string, id: string, task: Task): boolean {
-  return (
-    running.has(taskKey(slug, id)) ||
-    !!task.runId ||
-    !!openRide(task) ||
-    !!task.queued?.length
-  )
+  return hasLiveRun(slug, id, task) || !!task.queued?.length
 }
 
 // Drive a task's turns to completion: run the given opening turn, then drain
@@ -1183,9 +1184,7 @@ export async function releaseCheckoutIfAtRest(slug: string, id: string): Promise
     // A sharing task's hooks read this checkout too. Its queued messages don't
     // hold it: runTurn won't run them while a task managing it has ended.
     const holds = (t: Task) =>
-      running.has(taskKey(slug, t.id)) ||
-      !!t.runId ||
-      !!openRide(t) ||
+      hasLiveRun(slug, t.id, t) ||
       !!t.pendingHooks?.length ||
       hookDispatchInFlightFor(project, t.id)
     if (running.has(taskKey(slug, id)) || sharing.some(holds)) return
@@ -1527,6 +1526,27 @@ async function readProjectFamily(project: Project): Promise<Family> {
   return familyOf(project, tasks, edges, awaitingAnswer)
 }
 
+const readManagers = retainedProjection((record) => {
+  const task = record as Pick<Task, 'managed' | 'spawnedBy'>
+  return task.managed ? task.spawnedBy : undefined
+})
+
+// The managed tasks in one pool under this task, directly or through the tasks
+// between them.
+async function managedDescendants(dir: string, id: string): Promise<string[]> {
+  const childrenOf = new Map<string, string[]>()
+  for (const { id: child, value: manager } of await readManagers(dir))
+    if (manager) childrenOf.set(manager, [...(childrenOf.get(manager) ?? []), child])
+  const found = new Set<string>()
+  const pending = [...(childrenOf.get(id) ?? [])]
+  for (let child = pending.pop(); child !== undefined; child = pending.pop()) {
+    if (found.has(child)) continue
+    found.add(child)
+    pending.push(...(childrenOf.get(child) ?? []))
+  }
+  return [...found]
+}
+
 // The landed or archived task that manages this one, directly or through the
 // tasks between them. Undefined while every manager up the chain is active.
 async function endedManager(
@@ -1551,10 +1571,7 @@ async function endedManager(
 // later. Their statuses stay as they were.
 async function endManagedTasks(project: Project, id: string): Promise<void> {
   try {
-    const family = await readProjectFamily(project)
-    const pending = [...family.childrenOf(id)]
-    for (let child = pending.pop(); child !== undefined; child = pending.pop()) {
-      pending.push(...family.childrenOf(child))
+    for (const child of await managedDescendants(project.dataDir, id)) {
       const runId = (await readTask(project.dataDir, child))?.runId
       if (runId) await interruptRun(project, child, runId)
       void releaseCheckoutIfAtRest(project.slug, child)
@@ -1744,7 +1761,7 @@ async function sweepOnce(): Promise<void> {
       // triggers); just gate on there being anything pending.
       if (task.scheduledMessages?.length)
         await deliverScheduledMessages(project, id, now)
-      if (running.has(taskKey(project.slug, id)) || task.runId || openRide(task))
+      if (hasLiveRun(project.slug, id, task))
         touchApp(project.slug, task.worktreeOf ?? id, 'ride')
       // Dispatch this task's recorded fires. ABOVE the `running` guard below,
       // for the same reason scheduled-message delivery is: `running` holds every
@@ -1988,6 +2005,23 @@ async function resolvePrincipal(req: {
 
 function isSelfPrincipal(principal: Principal, project: Project, id: string): boolean {
   return principal.kind === 'task' && principal.slug === project.slug && principal.id === id
+}
+
+// Whether the calling task launched this one, the test for one task landing,
+// pacing, or archiving another. A task saved before spawnedByProject existed
+// counts as the caller's when the caller's id is unique across projects.
+async function launchedBy(
+  task: Pick<Task, 'spawnedBy' | 'spawnedByProject'>,
+  principal: Extract<Principal, { kind: 'task' }>,
+): Promise<boolean> {
+  if (task.spawnedBy !== principal.id) return false
+  if (task.spawnedByProject !== undefined) return task.spawnedByProject === principal.slug
+  try {
+    const matches = await taskLinkIndex.linksForId(principal.id)
+    return matches.length === 1 && matches[0].projectSlug === principal.slug
+  } catch {
+    return false
+  }
 }
 
 async function recordPrincipalTaskAction(
@@ -3343,22 +3377,9 @@ app.patch('/api/:project/tasks/:id', async (c) => {
     ) {
       if (body.status === 'paced' && selfInitiated)
         return c.json({ error: 'a task may not pace itself' }, 403)
-      if (!selfInitiated) {
-        let spawnedByPrincipal =
-          task.spawnedBy === principal.id && task.spawnedByProject === principal.slug
-        if (task.spawnedBy === principal.id && task.spawnedByProject === undefined) {
-          try {
-            const matches = await taskLinkIndex.linksForId(principal.id)
-            spawnedByPrincipal =
-              matches.length === 1 && matches[0].projectSlug === principal.slug
-          } catch {
-            spawnedByPrincipal = false
-          }
-        }
-        if (!spawnedByPrincipal) {
-          const verb = body.status === 'landed' ? 'land' : 'pace'
-          return c.json({ error: `a task may only ${verb} tasks it launched` }, 403)
-        }
+      if (!selfInitiated && !(await launchedBy(task, principal))) {
+        const verb = body.status === 'landed' ? 'land' : 'pace'
+        return c.json({ error: `a task may only ${verb} tasks it launched` }, 403)
       }
     }
 
@@ -3880,12 +3901,44 @@ app.post('/api/:project/tasks/:id/cwd', async (c) => {
   }
 })
 
+async function moveTask(
+  project: Project,
+  id: string,
+  archived: boolean,
+): Promise<{ moved: Task } | { refused: 'missing' | 'conflict' | 'riding' }> {
+  const fromDir = archived ? project.dataDir : project.archiveDir
+  const toDir = archived ? project.archiveDir : project.dataDir
+  return withMutationLock(taskKey(project.slug, id), async () => {
+    const task = await readTask(fromDir, id)
+    if (!task) return { refused: 'missing' }
+    await mkdir(toDir, { recursive: true })
+    if ((await readdir(toDir)).includes(`${id}.json`)) return { refused: 'conflict' }
+    // A live run can't be archived: the reducer must keep writing to it. Keyed
+    // on the run, not stored status — under the collapse an idle "paced" task
+    // stores `riding` too, and it must stay archivable.
+    if (archived && hasLiveRun(project.slug, id, task)) return { refused: 'riding' }
+    // Neither sweep reads archived/, so pending hook fires would wait there
+    // until a restore delivered them long after the event.
+    if (archived && task.pendingHooks) {
+      delete task.pendingHooks
+      await writeTask(path.join(fromDir, `${id}.json`), task)
+    }
+    await rename(path.join(fromDir, `${id}.json`), path.join(toDir, `${id}.json`))
+    taskLinkIndex.observeMove(project, id, task, archived)
+    return { moved: task }
+  })
+}
+
 // Archive or restore a task by moving its JSON between the project's tasks/ and
 // archived/ dirs. Archiving takes a (non-riding) task out of the list and out of
 // the scheduler's and recovery's view — both of which scan only tasks/ — so an
 // archived task is inert; restoring (`{ archived: false }`) moves it back. A
 // riding task can't be archived: it has a live run the reducer must keep
 // reattaching to, so the caller has to let its turn finish first.
+//
+// A task's managed tasks, and theirs, move with it, and the UI and other tasks
+// can't move one by itself. A task may archive or restore only the tasks it
+// launched.
 app.post('/api/:project/tasks/:id/archive', async (c) => {
   const project = PROJECT_BY_SLUG.get(c.req.param('project'))
   if (!project) return c.json({ error: 'unknown project' }, 404)
@@ -3897,49 +3950,8 @@ app.post('/api/:project/tasks/:id/archive', async (c) => {
       .catch(() => ({}) as { archived?: unknown })
     const archived = body.archived !== false // default: archive
     const fromDir = archived ? project.dataDir : project.archiveDir
-    const toDir = archived ? project.archiveDir : project.dataDir
-    let task: Task | null = null
-    let missing = false
-    let conflict = false
-    let riding = false
-    await withMutationLock(taskKey(project.slug, id), async () => {
-      task = await readTask(fromDir, id)
-      if (!task) {
-        missing = true
-        return
-      }
-      await mkdir(toDir, { recursive: true })
-      if ((await readdir(toDir)).includes(`${id}.json`)) {
-        conflict = true
-        return
-      }
-      // Only a task with a *live* run can't be archived (the reducer must keep
-      // writing to it). Key on the run, not stored status — under the collapse an
-      // idle "paced" task stores `riding` too, and it must stay archivable.
-      // `running` closes the pre-runId window while the daemon connection waits.
-      if (
-        archived &&
-        (running.has(taskKey(project.slug, id)) ||
-          task.runId ||
-          openRide(task))
-      ) {
-        riding = true
-        return
-      }
-      // Neither sweep reads archived/, so pending hook fires would wait there
-      // until a restore delivered them long after the event.
-      if (archived && task.pendingHooks) {
-        delete task.pendingHooks
-        await writeTask(path.join(fromDir, `${id}.json`), task)
-      }
-      await rename(
-        path.join(fromDir, `${id}.json`),
-        path.join(toDir, `${id}.json`),
-      )
-      taskLinkIndex.observeMove(project, id, task, archived)
-    })
-    if (missing)
-      return c.json(
+    const missing = async () =>
+      c.json(
         {
           error: archived
             ? await noSuchTask(project, id)
@@ -3947,15 +3959,59 @@ app.post('/api/:project/tasks/:id/archive', async (c) => {
         },
         404,
       )
-    if (conflict)
-      return c.json({ error: 'task already exists in destination pool' }, 409)
-    if (riding)
-      return c.json({ error: 'cannot archive a task while it is riding' }, 409)
-    if (archived) {
-      void releaseCheckoutIfAtRest(project.slug, id)
-      void endManagedTasks(project, id)
+    const task = await readTask(fromDir, id)
+    if (!task) return missing()
+    const verb = archived ? 'archive' : 'restore'
+    if (task.managed && task.spawnedBy)
+      return c.json(
+        {
+          error: `task ${id} is managed by task ${task.spawnedBy}, so it is ${verb}d along with that task`,
+        },
+        409,
+      )
+    const principal = c.get('principal')
+    if (principal.kind === 'task' && !(await launchedBy(task, principal)))
+      return c.json({ error: `a task may only ${verb} tasks it launched` }, 403)
+
+    const descendants = await managedDescendants(fromDir, id)
+    // Refused before anything moves, since moving a task back doesn't bring
+    // back the hook fires archiving it dropped.
+    if (archived)
+      for (const each of [...descendants, id]) {
+        const t = each === id ? task : await readTask(fromDir, each)
+        if (t && hasLiveRun(project.slug, each, t))
+          return c.json(
+            {
+              error: `cannot archive a task while ${each === id ? 'it' : `task ${each}, which it manages,`} is riding`,
+            },
+            409,
+          )
+      }
+    const moved: string[] = []
+    let refusal: { of: string; reason: 'missing' | 'conflict' | 'riding' } | undefined
+    let movedTask: Task | undefined
+    for (const each of [...descendants, id]) {
+      const result = await moveTask(project, each, archived)
+      if ('moved' in result) {
+        moved.push(each)
+        if (each === id) movedTask = result.moved
+      } else if (each === id || result.refused !== 'missing') {
+        // A missing descendant was already moved by a request for the same family.
+        refusal = { of: each, reason: result.refused }
+        break
+      }
     }
-    return c.json(publicTask({ ...task!, archived }))
+    if (refusal) {
+      for (const back of moved) await moveTask(project, back, !archived)
+      if (refusal.reason === 'missing') return missing()
+      const child = refusal.of === id ? undefined : `task ${refusal.of}, which it manages,`
+      if (refusal.reason === 'conflict')
+        return c.json({ error: `${child ?? 'task'} already exists in destination pool` }, 409)
+      return c.json({ error: `cannot archive a task while ${child ?? 'it'} is riding` }, 409)
+    }
+    if (archived)
+      for (const one of moved) void releaseCheckoutIfAtRest(project.slug, one)
+    return c.json(publicTask({ ...movedTask!, archived }))
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
   }

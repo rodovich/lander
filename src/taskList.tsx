@@ -10,7 +10,7 @@ import {
 import { HighlightedText } from './highlightedText'
 import { ListSubrow } from './listSubrow'
 import { FilterMenu, SectionActionsMenu } from './menus'
-import type { TaskAction } from './taskActions'
+import { canArchive, type TaskAction } from './taskActions'
 import { tick } from './perf'
 import { taskKeyOf } from './taskRef'
 import { TaskRow } from './taskRow'
@@ -52,10 +52,10 @@ function SectionHeader({
 }) {
   const split = row.kind === 'status' && row.split
   // The archive menu rides the leaf header — a date subheader, or a status
-  // that isn't broken out into dates — and archives just the tasks under it. A
-  // riding task has a live run the server won't archive, so that section gets
-  // none.
-  const menu = archivable && !split && row.status !== 'riding'
+  // that isn't broken out into dates — and archives the tasks under it that
+  // canArchive offers, each with the tasks it manages.
+  const targets = row.tasks.filter(canArchive)
+  const menu = archivable && !split && targets.length > 0
   return (
     <>
       {row.kind === 'status' && (
@@ -83,8 +83,8 @@ function SectionHeader({
         </span>
         {menu && (
           <SectionActionsMenu
-            count={row.tasks.length}
-            onArchive={() => onArchiveSection(row.tasks)}
+            count={targets.length}
+            onArchive={() => onArchiveSection(targets)}
           />
         )}
       </li>

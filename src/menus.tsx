@@ -221,6 +221,7 @@ export function TaskActionsMenu({
   actions: TaskActionOption[]
   onAction: (action: TaskAction) => void
 }) {
+  if (actions.length === 0) return null
   return (
     <KebabMenu
       label="Task actions"
