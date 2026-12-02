@@ -119,13 +119,7 @@ import {
   type RepeatSpec,
   type Ride,
   type Item,
-  pushHookMessageItem,
-  acceptHookAction,
-  dropHookAction,
-  hookActionTaken,
-  freshHookFire,
   type PendingHook,
-  type HookAction,
   type TaskActionInput,
 } from './tasks'
 import { actionText, recordTaskAction } from './task-actions'
@@ -176,7 +170,7 @@ import {
   taskCheckout,
   checkoutHints,
 } from './hooks'
-import { readHookCredential, hookCredentialFor, HookRefusal } from './hook-runs'
+import { readHookCredential } from './hook-runs'
 import { dispatchPendingHooks, hookDispatchInFlightFor } from './hook-dispatch'
 import { TITLE_MAX_CHARS, generateTitle } from './title'
 import { createSlowLog, fileWriter } from './slow-log'
@@ -304,21 +298,6 @@ type Task = {
   // For a task with managed children: the end time of the latest ride of each
   // child that this task has read or been delivered, by child id.
   childrenSeen?: Record<string, string>
-  // The hook that caused this task to exist, and the fire it acted on. Carried
-  // ALONGSIDE spawnedBy rather than instead of it: they answer different
-  // questions, and a hook-launched task has no spawning task at all — which is
-  // why no task can `lander land` it.
-  //
-  // Its job is the exemption: dispatch skips a hook whose path matches, so the
-  // work a hook caused never wakes that hook again. Inherited by anything this
-  // task spawns, so the whole chain is exempt rather than only its head.
-  hookOrigin?: {
-    path: string
-    name: string
-    fireId: string
-    target: string
-    projectSlug?: string
-  }
   // Per-task secret minted at creation and injected into the agent's process as
   // LANDER_TOKEN. The `lander` CLI sends it back as the X-Lander-Token header so
   // the server can authenticate which task made a request — used to cap the
@@ -454,24 +433,12 @@ type Task = {
   // Fires the trigger funnel recorded and the dispatcher has not finished — one
   // per status crossing and per ride end, capped at MAX_PENDING_HOOKS. Cleared
   // only when every hook declared for a fire has reported, so an interrupted
-  // dispatch is retried; the fire id is what makes that retry safe. Absent on a
-  // task that has never crossed anything, which is every task before this
-  // existed.
+  // dispatch is retried. Absent on a task that has never crossed anything,
+  // which is every task before this existed.
   pendingHooks?: PendingHook[]
   // The counter behind the fire id. Persisted so it cannot restart and mint an
-  // id that collides with one a pruned action record still refers to.
+  // id that collides with an earlier one.
   hookFireSeq?: number
-  // When a human last touched this task, which is what resets the bound on the
-  // actions a hook may take against it. Stamped by every UI-principal route, not
-  // just `/messages`: a human who only answers asks and un-wedges from the kebab
-  // is contacting the task just as unmanufacturably.
-  hookActionsResetAt?: string
-  // The actions lander accepted on a hook's behalf against this task. Both the
-  // runaway bound and the retry dedupe read it — they are the same record, since
-  // a counter keyed by (hook, target) is a set of accepted actions with its size
-  // taken. Server-internal: stripped from publicTask, because without the reset
-  // stamp beside it the list cannot answer the only question it exists for.
-  hookActions?: HookAction[]
   // The working directory the previous turn ended in, recorded by the Stop hook
   // (`lander record-cwd`). runTurn passes it to the daemon as a hint: a flow may
   // resume there (Codex does), and Claude's manual-cd note compares against it.
@@ -766,7 +733,7 @@ async function runTurn(
     await mutateTask(file, (t) => {
       const at = new Date().toISOString()
       recordUndispatchedRide(t, at)
-      recordStatusTransition(t, 'wedged', at, 'system', undefined, reason)
+      recordStatusTransition(t, 'wedged', at, 'system', reason)
       t.status = 'wedged'
       t.updatedAt = at
     }).catch(() => {})
@@ -1925,7 +1892,6 @@ async function runWatch(
         'wedged',
         at,
         'system',
-        undefined,
         `watcher ${watch.watcher} failed: ${outcome.error}`,
       )
       t.status = 'wedged'
@@ -2057,21 +2023,6 @@ function hookBy(principal: Principal, projectSlug: string, taskId: string): stri
   return 'system'
 }
 
-// Note that a human touched this task, which resets the runaway bound on the
-// actions hooks are allowed to take against it. Every UI-principal route that
-// touches a task calls this, not just `/messages`: a human who only ever answers
-// a task's asks and un-wedges it from the kebab is contacting it just as
-// unmanufacturably as one who types, and a bound that never reset would leave a
-// hook permanently dead on that task while reporting "bound" — indistinguishable
-// from a runaway it correctly stopped.
-function noteHumanContact(
-  task: { hookActionsResetAt?: string },
-  principal: Principal,
-  at: string,
-): void {
-  if (principal.kind === 'ui') task.hookActionsResetAt = at
-}
-
 export const app = new Hono<{ Variables: { principal: Principal } }>()
 
 // Times every request; writes nothing until the boot block below gives it a
@@ -2085,11 +2036,12 @@ app.use('/api/*', async (c, next) => {
 
   const principal = await resolvePrincipal(c.req)
   c.set('principal', principal)
-  // Hook callbacks validate their per-fire credentials in their route handlers.
-  const hookCallback = c.req.header('x-lander-hook-token') !== undefined && (
-    (c.req.method === 'POST' && /^\/api\/[^/]+\/(?:hooks\/materialize|tasks(?:\/[^/]+\/messages)?)$/.test(c.req.path)) ||
-    (c.req.method === 'PATCH' && /^\/api\/[^/]+\/tasks\/[^/]+$/.test(c.req.path))
-  )
+  // A hook host's approval re-check validates its per-fire credential in the
+  // route handler.
+  const hookCallback =
+    c.req.header('x-lander-hook-token') !== undefined &&
+    c.req.method === 'POST' &&
+    /^\/api\/[^/]+\/hooks\/materialize$/.test(c.req.path)
   if (principal.kind === 'anon' && !hookCallback)
     return c.json({ error: 'authentication required' }, 401)
   await next()
@@ -2895,54 +2847,9 @@ app.post('/api/:project/tasks', async (c) => {
       flow?: unknown
       flowConfig?: unknown
       attachments?: unknown
-      key?: unknown
     }>()
     const title = typeof body.title === 'string' ? body.title.trim() : ''
-    const rawMessage = typeof body.message === 'string' ? body.message : ''
-
-    // `ctx.launch`: a hook creating a task for judgment that has to explore.
-    //
-    // A branch in this route rather than a route of its own — it wants the whole
-    // of what creation does (flow resolution, the opening item, the title, the
-    // first turn), and a parallel copy of 180 lines is how two paths drift. The
-    // credential is read here and NOT through resolvePrincipal, because that is
-    // browser/task identity resolver. Hook credentials authorize only the
-    // callbacks that explicitly accept them.
-    //
-    // A present-but-unknown hook token must retain its retryable error response.
-    // The server restarts on every `server/**` edit, taking the credential map
-    // with it, so this is a routine answer and not an accusation.
-    const hookToken = c.req.header('x-lander-hook-token')
-    const cred = hookToken ? hookCredentialFor(hookToken, project.slug) : undefined
-    if (hookToken !== undefined && !cred)
-      return c.json(
-        {
-          ok: false,
-          reason: 'credential-unknown',
-          error: 'unknown or expired hook credential',
-        },
-        401,
-      )
-    const hookKey = typeof body.key === 'string' ? body.key : ''
-    if (cred && !hookKey)
-      return c.json({ ok: false, reason: 'error', error: 'key is required' }, 400)
-    // A body with nothing to say has nothing to launch. Refused rather than
-    // created, because `status` and `queued` below are computed from the message
-    // AFTER the backlink is prepended — so an empty one would produce a riding
-    // task whose entire prompt is "Launched by hook …", and spend a turn on it.
-    if (cred && !rawMessage.trim())
-      return c.json(
-        { ok: false, reason: 'error', error: 'a hook launch needs a message' },
-        400,
-      )
-    const hookTarget = cred ? await readTask(project.dataDir, cred.target) : undefined
-    // What a deduped launch answers with: the task the original created.
-    let existingTaskId: string | undefined
-    if (cred && !hookTarget)
-      return c.json(
-        { ok: false, reason: 'error', error: 'the target task no longer exists' },
-        404,
-      )
+    const message = typeof body.message === 'string' ? body.message : ''
 
     // Identify the caller once: it gates cross-project launches below and, when
     // a task spawned this one, is recorded as the spawner and message sender.
@@ -2954,32 +2861,21 @@ app.post('/api/:project/tasks', async (c) => {
         403,
       )
 
-    const parent =
-      hookTarget ?? (principal.kind === 'task' ? principal.task : undefined)
+    const parent = principal.kind === 'task' ? principal.task : undefined
     const flowResolution = resolveNewTaskFlow(
       project.slug,
       body.flow ?? (parent ? taskFlow(parent) : undefined),
     )
     if ('error' in flowResolution)
-      return c.json(
-        cred
-          ? { ok: false, reason: 'error', error: flowResolution.error }
-          : { error: flowResolution.error },
-        400,
-      )
+      return c.json({ error: flowResolution.error }, 400)
     const flow = flowResolution.flow
 
     const flowConfig = validateFlowConfig(body.flowConfig)
     if ('error' in flowConfig) return c.json({ error: flowConfig.error }, 400)
-    if (!title && !rawMessage.trim())
+    if (!title && !message.trim())
       return c.json({ error: 'title or message is required' }, 400)
     if (title.length > TITLE_MAX_CHARS)
-      return c.json(
-        cred
-          ? { ok: false, reason: 'error', error: titleTooLong }
-          : { error: titleTooLong },
-        400,
-      )
+      return c.json({ error: titleTooLong }, 400)
 
     // A scheduled/awaiting task is created paced and launched later by the
     // scheduler. Resolve the launch triggers up front so a bad value fails loudly
@@ -3002,21 +2898,14 @@ app.post('/api/:project/tasks', async (c) => {
     // with nothing to do would just sit idle forever.
     const deferred =
       (scheduledFor !== undefined || waitingFor !== undefined) &&
-      rawMessage.trim() !== ''
+      message.trim() !== ''
 
     // When a task spawns this one, the opening message records the spawner as its
     // sender, and the agent reads it named ahead of the words (attributedPrompt).
-    // A hook's backlink names the hook and the task it fired on, and is composed
-    // from the credential rather than from anything the body sent, so a body
-    // cannot attribute its launch to a hook that is not itself. The title is
-    // generated from rawMessage so the backlink can't skew it.
     const from =
-      !cred && principal.kind === 'task'
+      principal.kind === 'task'
         ? { task: principal.id, via: 'launch' as const }
         : undefined
-    const message = cred
-      ? `Launched by hook ${cred.name} on ${cred.target}:\n\n${rawMessage}`
-      : rawMessage
 
     // Title is optional; when omitted, show a "…" placeholder and have haiku
     // name the task in the background so creation never blocks on it.
@@ -3067,23 +2956,6 @@ app.post('/api/:project/tasks', async (c) => {
               : {}),
           }
         : {}),
-      // The hook that caused this task, or the one inherited from the task that
-      // spawned it — so the exemption covers a chain and not just its head. A
-      // hook-launched task has no spawnedBy, which is why these are separate
-      // fields rather than one.
-      ...(cred
-        ? {
-            hookOrigin: {
-              path: cred.path,
-              name: cred.name,
-              fireId: cred.fireId,
-              target: cred.target,
-              projectSlug: project.slug,
-            },
-          }
-        : principal.kind === 'task' && principal.task.hookOrigin
-          ? { hookOrigin: principal.task.hookOrigin }
-          : {}),
       // Authenticates this task's own callbacks (see Task.token).
       token: randomUUID(),
       // A fresh record is born at the current shape.
@@ -3121,228 +2993,57 @@ app.post('/api/:project/tasks', async (c) => {
       ...(from ? { from } : {}),
     })
 
-    // A hook's launch is recorded against the TARGET before the new task is
-    // written, carrying the id this route has already minted. Two writes, in
-    // this order, because the other order duplicates work: a crash after the
-    // create and before the record leaves the retry no evidence, and it launches
-    // a second reviewer. This order fails the other way — a record naming a task
-    // that does not exist — which the catch below undoes.
-    if (cred) {
-      let deduped = false
-      try {
-        await mutateTask(path.join(project.dataDir, `${cred.target}.json`), (t) => {
-          // A replay of an action already delivered, ahead of every refusal: the
-          // launch happened, and the honest answer is the task it produced.
-          const already = hookActionTaken(t, {
-            hook: cred.path,
-            fireId: cred.fireId,
-            key: hookKey,
-          })
-          if (already) {
-            deduped = true
-            existingTaskId = already.taskId
-            return
-          }
-          // Freshness, and nothing else. The nudge and the land refuse a wedged
-          // or riding or scheduled target because they ACT on it; a launch
-          // touches nothing but this record, so refusing to review a task whose
-          // human happens to be holding a question would decline for a reason
-          // that has nothing to do with the work.
-          if (!freshHookFire(t, cred.fireId)) throw new HookRefusal('stale')
-          // The bound last, so a refusal above never spends a slot.
-          const accepted = acceptHookAction(t, {
-            hook: cred.path,
-            fireId: cred.fireId,
-            key: hookKey,
-            kind: 'launch',
-            at: now,
-            taskId: id,
-          })
-          if (!accepted.ok) throw new HookRefusal(accepted.reason)
-          if (accepted.deduped) {
-            deduped = true
-            existingTaskId = accepted.entry.taskId
-          }
-        })
-      } catch (e) {
-        // Nested inside the route's own catch, which answers `{error}` at 500
-        // with no `reason` — and the host reports neither a `bound` nor a
-        // `stale` refusal it cannot name. Without this, the one verb that
-        // creates tasks would stand itself down in silence.
-        if (e instanceof HookRefusal)
-          return c.json({ ok: false, reason: e.reason, error: e.message }, 403)
-        throw e
-      }
-      if (deduped) return c.json({ ok: true, deduped: true, id: existingTaskId })
-    }
-
     let creationClaimed = false
-    try {
-      // Both, not just the write: a failing `mkdir` reaches this route's outer
-      // catch exactly as a failing `writeFile` does, and leaves the same record
-      // naming a task that was never created.
-      await mkdir(project.dataDir, { recursive: true })
-      await withMutationLock(taskKey(project.slug, id), async () => {
-        await writeTask(path.join(project.dataDir, `${id}.json`), task)
-        if (message.trim() && !deferred)
-          creationClaimed = claimTaskRun(project, id)
-      })
-    } catch (e) {
-      // The task was recorded and then not created. Undo the record, or every
-      // retry of this fire is answered "already launched" with an id that
-      // resolves to nothing — `hookActionTaken` runs ahead of every refusal, so
-      // nothing downstream would ever look again.
-      if (cred)
-        await mutateTask(
-          path.join(project.dataDir, `${cred.target}.json`),
-          (t) => dropHookAction(t, { hook: cred.path, fireId: cred.fireId, key: hookKey }),
-        ).catch(() => {})
-      throw e
-    }
+    await mkdir(project.dataDir, { recursive: true })
+    await withMutationLock(taskKey(project.slug, id), async () => {
+      await writeTask(path.join(project.dataDir, `${id}.json`), task)
+      if (message.trim() && !deferred)
+        creationClaimed = claimTaskRun(project, id)
+    })
 
     // Fire-and-forget the title generation; the UI polls and picks it up. If it
     // fails, ensureTitle flags the task so the next wakeup retries.
-    if (!title) void ensureTitle(project, id, rawMessage).catch(() => {})
+    if (!title) void ensureTitle(project, id, message).catch(() => {})
 
     // Kick off the turn (driveTask hands it to the daemon); reply is appended
     // when it finishes. A deferred task waits for the scheduler instead.
     if (creationClaimed) void driveClaimedTask(project, id)
 
     // The target exists and any immediate drive has been claimed. Record the
-    // task principal's successful launch intent on the actor; a hook launch is
-    // accounted for on its target instead and must never be attributed from any
-    // task headers a hook body happened to send.
-    if (!cred) {
-      const trigger = deferred && waitingFor
-        ? {
-            kind: 'awaiting' as const,
-            tasks: waitingFor.map((waitId) => ({
-              id: waitId,
-              projectSlug: project.slug,
-            })),
-            ...(scheduledFor ? { scheduledFor } : {}),
-          }
-        : deferred && scheduledFor
-          ? { kind: 'scheduled' as const, scheduledFor }
-          : undefined
-      await recordPrincipalTaskAction(
-        principal,
-        project,
-        {
-          action: 'launch',
-          target: {
-            id,
+    // task principal's successful launch intent on the actor.
+    const trigger = deferred && waitingFor
+      ? {
+          kind: 'awaiting' as const,
+          tasks: waitingFor.map((waitId) => ({
+            id: waitId,
             projectSlug: project.slug,
-            ...(title ? { title } : {}),
-          },
-          ...(trigger ? { trigger } : {}),
+          })),
+          ...(scheduledFor ? { scheduledFor } : {}),
+        }
+      : deferred && scheduledFor
+        ? { kind: 'scheduled' as const, scheduledFor }
+        : undefined
+    await recordPrincipalTaskAction(
+      principal,
+      project,
+      {
+        action: 'launch',
+        target: {
+          id,
+          projectSlug: project.slug,
+          ...(title ? { title } : {}),
         },
-        now,
-      )
-    }
+        ...(trigger ? { trigger } : {}),
+      },
+      now,
+    )
 
-    // A hook reads `ok`, not a task projection: `act()` in the host gates
-    // success on that field and advances its dedupe ordinal only when it sees
-    // it, so answering with the record would report every accepted launch as a
-    // refusal and fold a fire's second launch into its first.
-    if (cred) return c.json({ ok: true, id }, 201)
     return c.json(publicTask(task), 201)
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
   }
 })
 
-
-// A hook's land: end the target when the judgment is that it is finished.
-//
-// Landing is preferred to nudging when the target looks done because it is
-// reversible where a spent turn is not. That is only true if the wakeups survive,
-// and they do not: the `landed` crossing deletes `scheduledFor` and
-// `waitingFor`, and a reply restores status while restoring neither. So a target
-// holding either trigger is refused, and the reversibility the choice rests on
-// becomes a property rather than an assumption.
-async function landFromHook(
-  c: Context,
-  project: Project,
-  id: string,
-  file: string,
-  token: string,
-  status: unknown,
-  rawKey: unknown,
-): Promise<Response> {
-  const cred = hookCredentialFor(token, project.slug)
-  if (!cred || cred.target !== id)
-    return c.json(
-      { ok: false, error: 'unknown or expired hook credential', reason: 'credential-unknown' },
-      401,
-    )
-  if (status !== 'landed')
-    return c.json(
-      { ok: false, error: 'a hook may only set status to landed', reason: 'not-permitted' },
-      403,
-    )
-  const key = typeof rawKey === 'string' && rawKey ? rawKey : ''
-  if (!key) return c.json({ ok: false, error: 'key is required' }, 400)
-
-  const now = new Date().toISOString()
-  let deduped = false
-  // Read before the mutation, whose callback can't wait on other tasks' files.
-  const managing = unsettledChildren(id, await readProjectFamily(project))
-  try {
-    await mutateTask(file, (t) => {
-      // A replay of an action already delivered, ahead of every refusal — the
-      // land happened, so the target IS landed, and every check below would
-      // refuse the replay for a state its own action produced.
-      if (hookActionTaken(t, { hook: cred.path, fireId: cred.fireId, key })) {
-        deduped = true
-        return
-      }
-      // Every refusal before the bound, so a refusal never spends a slot.
-      // Freshness first: a fire that has been overtaken should not have been
-      // acted on at all, whatever the target's current state happens to be.
-      if (!freshHookFire(t, cred.fireId)) throw new HookRefusal('stale')
-      if (t.status === 'wedged') throw new HookRefusal('wedged')
-      // Landing would end the managed tasks it is waiting on.
-      if (managing.length) throw new HookRefusal('managing')
-      // "Not riding" is not what publicTask derives: that reads an open ride or
-      // a runId, and neither is set in the window after /messages queues a
-      // prompt and before driveTask opens the ride. Landing there would leave a
-      // turn riding on a landed task, since the crossing never touches `queued`.
-      if (inFlight(project.slug, id, t)) throw new HookRefusal('riding')
-      // The wakeup the crossing would silently delete.
-      if (hasPendingTrigger(t)) throw new HookRefusal('scheduled')
-
-      const accepted = acceptHookAction(t, {
-        hook: cred.path,
-        fireId: cred.fireId,
-        key,
-        kind: 'land',
-        at: now,
-      })
-      if (!accepted.ok) throw new HookRefusal(accepted.reason)
-      if (accepted.deduped) {
-        deduped = true
-        return
-      }
-
-      // Records the `landed` event and the fire. `byHook` rides onto that fire,
-      // so the other hooks still see the landing, while the hook that landed
-      // the target is not woken by its own landing.
-      recordStatusTransition(t, 'landed', now, 'hook', cred.path)
-      t.status = 'landed'
-      t.updatedAt = now
-    })
-  } catch (e) {
-    // The refusal carries its own prose, because the host reports it verbatim
-    // and must not have to know the bound's value — which would mean importing
-    // the server's task module into a process spawned fresh for every fire.
-    if (e instanceof HookRefusal)
-      return c.json({ ok: false, reason: e.reason, error: e.message }, 403)
-    throw e
-  }
-  if (!deduped) void endManagedTasks(project, id)
-  return c.json({ ok: true, ...(deduped ? { deduped: true } : {}) })
-}
 
 app.patch('/api/:project/tasks/:id', async (c) => {
   const project = PROJECT_BY_SLUG.get(c.req.param('project'))
@@ -3362,13 +3063,7 @@ app.patch('/api/:project/tasks/:id', async (c) => {
     const body = await c.req.json<{
       title?: unknown
       status?: unknown
-      key?: unknown
     }>()
-
-    // A stale hook credential must not fall through to an ordinary status change.
-    const hookToken = c.req.header('x-lander-hook-token')
-    if (hookToken !== undefined)
-      return landFromHook(c, project, id, file, hookToken, body.status, body.key)
 
     const principal = c.get('principal')
 
@@ -3464,7 +3159,6 @@ app.patch('/api/:project/tasks/:id', async (c) => {
         }
         t.status = next
       }
-      noteHumanContact(t, principal, new Date().toISOString())
     })
 
     if (paceRefused)
@@ -3523,10 +3217,6 @@ app.post('/api/:project/tasks/:id/launch', async (c) => {
     })
     if (!launched)
       return c.json({ error: 'task is not scheduled' }, 409)
-    // Pressing Launch is human contact, so it resets the hook action bound.
-    await mutateTask(path.join(project.dataDir, `${id}.json`), (t) => {
-      noteHumanContact(t, principal, new Date().toISOString())
-    }).catch(() => {})
     const task = await readTask(project.dataDir, id)
     if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
     return c.json(publicTask(task))
@@ -3629,7 +3319,6 @@ app.post('/api/:project/tasks/:id/ride', async (c) => {
         clearPendingTriggers(t)
         if (outcome.kind === 'fired') return
         recordStatusTransition(t, 'riding', armedAt, hookBy(principal, project.slug, id))
-        noteHumanContact(t, principal, armedAt)
         t.watch = { ...watch, armedAt, lastRunAt: armedAt }
         t.status = 'riding'
         t.updatedAt = armedAt
@@ -3666,7 +3355,6 @@ app.post('/api/:project/tasks/:id/ride', async (c) => {
       // Record leaving any notable status (wedged/landed); paced is a derived,
       // quiet presentation, so for the common riding→paced this is a no-op.
       recordStatusTransition(t, 'riding', at, hookBy(principal, project.slug, id))
-      noteHumanContact(t, principal, at)
       // Replace any prior triggers so re-arming doesn't leave a stale one armed.
       clearPendingTriggers(t)
       if (scheduledFor) t.scheduledFor = scheduledFor
@@ -3825,7 +3513,6 @@ app.post('/api/:project/tasks/:id/relaunch', async (c) => {
         repeat,
         flow,
       })
-      noteHumanContact(t, principal, at)
       // Same as /messages: the crossing inside applyRelaunch covers a
       // wedged/landed task, and this covers the advisory ask on a task that was
       // riding all along, where there's no crossing to carry the rule.
@@ -4141,130 +3828,6 @@ app.post('/api/:project/tasks/:id/retitle', async (c) => {
   }
 })
 
-// A hook's nudge: append a finding to the target and drive a turn, without the
-// side effects an ordinary message delivery carries.
-//
-// It shares this route rather than getting one of its own, because the shared
-// core — append, queue, drive — is the whole of what a nudge does, and a parallel
-// route is how two paths drift. What differs is small and each difference is
-// deliberate:
-//
-//   - the item is `role: 'hook'`, not `role: 'user'` (see MessageItem);
-//   - the wakeup is NOT disarmed, because for a paced supervised target that
-//     wakeup is what would have woken it anyway;
-//   - an open ask is NOT withdrawn, so an advisory question survives a nudge;
-//   - `t.retry` is not touched — unreachable anyway, since a task holding one is
-//     wedged and a wedged target is refused below.
-//
-// The status crossing is a parameter rather than a suppression: a paced target
-// stores `riding`, so recordStatusTransition returns early and there is nothing
-// to suppress; a landed one crosses `unlanded`, which is wanted.
-async function nudgeFromHook(
-  c: Context,
-  project: Project,
-  id: string,
-  file: string,
-  token: string,
-  rawMessage: string,
-  rawKey: unknown,
-): Promise<Response> {
-  const cred = hookCredentialFor(token, project.slug)
-  // Scoped to one target as well as one project: a credential minted for one
-  // task cannot act on another.
-  if (!cred || cred.target !== id)
-    return c.json(
-      { ok: false, error: 'unknown or expired hook credential', reason: 'credential-unknown' },
-      401,
-    )
-  const key = typeof rawKey === 'string' && rawKey ? rawKey : ''
-  if (!key) return c.json({ ok: false, error: 'key is required' }, 400)
-
-  const now = new Date().toISOString()
-  // Attribution is composed here, from the credential, so a body cannot forge
-  // it. The same string goes in the item and on the queue: a prompt has no
-  // roles, so the agent learns who spoke only from the text.
-  const message = `From hook ${cred.name}:\n\n${rawMessage}`
-
-  let deduped = false
-  let claimed = false
-  try {
-    await mutateTask(file, (t) => {
-      // Every refusal BEFORE the bound, so a refused action never spends one of
-      // three slots. Inside the lock, because the route's earlier read is
-      // outside mutateTask's per-file chain and a target that wedges in between
-      // would otherwise be nudged anyway.
-      //
-      // A wedged task is holding a question for its human — `lander wedge
-      // --option`, or the platform's retry ask — and the `unwedged` crossing
-      // would withdraw it. Refusing is not the loss it looks like: hooks.md §2
-      // already excludes retry-after-usage-limit from hooks, and a nudge there
-      // would orphan the `task.retry` stash that the retry exists to re-send.
-      // A replay of an action already delivered, ahead of every refusal: it
-      // happened, so "done" is the truthful answer however the target has moved
-      // since.
-      if (hookActionTaken(t, { hook: cred.path, fireId: cred.fireId, key })) {
-        deduped = true
-        return
-      }
-      // A held fire can outlive the state it was recorded against; nudging then
-      // carries a finding about work the target has already moved past.
-      if (!freshHookFire(t, cred.fireId)) throw new HookRefusal('stale')
-      if (t.status === 'wedged') throw new HookRefusal('wedged')
-
-      const accepted = acceptHookAction(t, {
-        hook: cred.path,
-        fireId: cred.fireId,
-        key,
-        kind: 'nudge',
-        at: now,
-      })
-      if (!accepted.ok) throw new HookRefusal(accepted.reason)
-      if (accepted.deduped) {
-        deduped = true
-        return
-      }
-
-      // A hair before the message, so the timeline shows the revival ahead of
-      // what caused it. `by: 'hook'` literally, not via hookBy: that maps a
-      // Principal, and a hook request resolves `anon` → `system`, which would
-      // file the fire under a directory no hook selector names.
-      recordStatusTransition(
-        t,
-        'riding',
-        new Date(Date.parse(now) - 1).toISOString(),
-        'hook',
-        cred.path,
-      )
-      pushHookMessageItem(t, message, {
-        hook: cred.name,
-        path: cred.path,
-        fireId: cred.fireId,
-      }, now)
-      t.updatedAt = now
-      t.queued = [...(t.queued ?? []), message]
-      // recordStatusTransition deliberately does not assign status. Without this
-      // a nudged landed task would ride while stored `landed`, be served
-      // `landed`, and cross `unlanded` again on the next nudge.
-      t.status = 'riding'
-    }, () => {
-      if (!deduped) claimed = claimTaskRun(project, id)
-    })
-  } catch (e) {
-    // Only a refusal is an answer; anything else — a missing or corrupt task
-    // file, which rejects from the same call — is a fault, and reporting it to
-    // the body as `bound` would be a lie.
-    // The refusal carries its own prose, because the host reports it verbatim
-    // and must not have to know the bound's value — which would mean importing
-    // the server's task module into a process spawned fresh for every fire.
-    if (e instanceof HookRefusal)
-      return c.json({ ok: false, reason: e.reason, error: e.message }, 403)
-    throw e
-  }
-
-  if (claimed) void driveClaimedTask(project, id)
-  return c.json({ ok: true, ...(deduped ? { deduped: true } : {}) })
-}
-
 const composed = createComposedStore()
 
 app.post('/api/:project/tasks/:id/composed', async (c) => {
@@ -4308,18 +3871,10 @@ app.post('/api/:project/tasks/:id/messages', async (c) => {
       time?: unknown
       after?: unknown
       attachments?: unknown
-      key?: unknown
       await?: unknown
     }>()
     const rawMessage = typeof body.message === 'string' ? body.message : ''
     if (!rawMessage.trim()) return c.json({ error: 'message is required' }, 400)
-
-    // The nudge. A request carrying a hook token IS a hook request — resolved
-    // here rather than treated as a browser/task message. An expired credential
-    // must not change who the record says spoke.
-    const hookToken = c.req.header('x-lander-hook-token')
-    if (hookToken !== undefined)
-      return nudgeFromHook(c, project, id, file, hookToken, rawMessage, body.key)
     if (c.get('principal').kind === 'ui') touchApp(project.slug, id, 'activity')
 
     // A task may only message tasks in its own project (the human, via the UI
@@ -4430,7 +3985,6 @@ app.post('/api/:project/tasks/:id/messages', async (c) => {
         new Date(Date.parse(now) - 1).toISOString(),
         hookBy(principal, project.slug, id),
       )
-      noteHumanContact(t, principal, now)
       // A time that holds back queued work goes whoever sent the message: the
       // message does that work now, and the time would only ride it again (a
       // deferred launch would launch twice). Nothing is lost, so the woken turn
@@ -4634,10 +4188,6 @@ app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
         fail = { error: res.error, status: res.status }
         return
       }
-      // UI-only route, so answering an ask is always human contact — and it is
-      // the whole of some tasks' human interaction, which is why the bound reset
-      // cannot live in `/messages` alone.
-      noteHumanContact(t, { kind: 'ui' }, now)
       const ask = res.ask
       const opt = chosenOption(ask)
       const scheduleAt = opt?.at
@@ -4725,13 +4275,6 @@ app.post('/api/:project/tasks/:id/allow', async (c) => {
           { error: result.error ?? 'project grant failed' },
           (result.status ?? 500) as ContentfulStatusCode,
         )
-      // A project-scope grant is human contact too — the rule is persisted
-      // outside the task, but the human answering the prompt is the same signal.
-      // Best-effort: the grant already succeeded, so a failure to stamp must not
-      // fail the request.
-      await mutateTask(file, (t) => {
-        noteHumanContact(t, { kind: 'ui' }, new Date().toISOString())
-      }).catch(() => {})
     } else {
       if (!flowCaps(grantFlow).grants.task) {
         return c.json(
@@ -4745,10 +4288,6 @@ app.post('/api/:project/tasks/:id/allow', async (c) => {
         await mutateTask(file, (t) => {
           const allow = (t.allow ??= [])
           if (!allow.includes(rule)) allow.push(rule)
-          // Answering a permission prompt is human contact — this route is
-          // UI-only, and for some tasks it is the whole of the human's
-          // involvement.
-          noteHumanContact(t, { kind: 'ui' }, new Date().toISOString())
         })
       } catch {
         return c.json({ error: await noSuchTask(project, id) }, 404)

@@ -274,7 +274,7 @@ describe('dispatchPendingHooks', () => {
 
   // "Many hooks per trigger" is a headline property, so the unit of dispatch has
   // to be (fire, hook): a per-fire re-dispatch would re-run the finished body
-  // every time its sibling was held, and a body's own effects are not deduped.
+  // every time its sibling was held.
   it('re-dispatches only the hook that was held, not its finished sibling', async () => {
     await writeTask('t1')
     const CLEANUP = '.lander/hooks/ride-ended/any/cleanup.js'
@@ -297,19 +297,6 @@ describe('dispatchPendingHooks', () => {
     expect((run.mock.calls[0][0] as { hook: { path: string } }).hook.path).toBe(
       CLEANUP,
     )
-  })
-
-  // A hook must not fire on the work it caused, or a self-review hook re-fires
-  // on the landing of the review task it launched.
-  it('skips a hook the target was launched by', async () => {
-    await writeTask('t1', {
-      hookOrigin: { path: SUPERVISE, name: 'supervise', fireId: 'f0', target: 't0' },
-    })
-    const run = running({ outcome: 'ran', reports: [] })
-    await dispatch('t1', { resolve: resolving([outcome()]), run })
-    expect(run).not.toHaveBeenCalled()
-    const t = await read('t1')
-    expect(t.pendingHooks).toBeUndefined()
   })
 
   // The report lands minutes after the trigger, by which time the target is

@@ -11,12 +11,10 @@
 //
 
 import { randomUUID } from 'node:crypto'
-import { HOOK_ACTION_BOUND } from './tasks'
 
 // The timeout ladder. Ordered, not one number: the daemon must always finish
 // assembling its report before the server stops listening, or `settleRequest`
-// drops a late reply, the fire is retried, and a body whose direct `ctx.spawn`
-// effects are explicitly NOT deduped runs a second time.
+// drops a late reply, the fire is retried, and the body runs a second time.
 //
 //   body < daemon's hard kill + report < the server's wait
 export const HOOK_BODY_TIMEOUT_MS = 120_000
@@ -39,18 +37,13 @@ export const MAX_CONCURRENT_HOOK_RUNS = 4
 
 export type HookCredential = {
   token: string
-  // The slug and task the credential is scoped to. Re-checked by every route
-  // that accepts one, so a credential minted for one target cannot act on
-  // another.
   project: string
-  target: string
   fireId: string
   // The pair the host is permitted to materialize — the blob that will actually
   // run (HookOutcome.runs), which for an unapproved edit over an approved
   // ancestor is the ancestor.
   path: string
   blob: string
-  name: string
   expiresAt: number
 }
 
@@ -103,64 +96,6 @@ export function readHookCredential(
     return undefined
   }
   return cred
-}
-
-// The credential a request presents, checked against the project AND the target
-// it was minted for, or undefined when it covers neither.
-//
-// The target check is the caller's, not this function's: the two routes that
-// accept a credential disagree about where the target comes from — `/messages`
-// has it in the path, while `POST /tasks` is creating one and takes its target
-// from the credential itself. A third argument would be compared against itself
-// on that route and read like a check.
-//
-// `/hooks/materialize` deliberately keeps its own inline check: it must also
-// answer `mismatch` for a fireId/path/blob that the credential does not cover,
-// which is a different answer from "no such credential".
-export function hookCredentialFor(
-  token: string | undefined,
-  project: string,
-  now = Date.now(),
-): HookCredential | undefined {
-  const cred = readHookCredential(token, now)
-  return cred && cred.project === project ? cred : undefined
-}
-
-// A route's refusal of a hook action, thrown out of a `mutateTask` callback.
-//
-// `applyMutation` writes unless the callback throws (server/store.ts), so a
-// refusal that merely returned would rewrite the file with its own contents —
-// bumping mtime and invalidating the readTasks stat cache for a decision that
-// changed nothing. Throwing is the abort. It has to be a distinguishable type
-// because a missing or corrupt task file rejects from the same call, and a
-// corrupt file reported to a hook body as `bound` would be a lie.
-export type HookRefusalReason =
-  | 'bound'
-  | 'wedged'
-  | 'riding'
-  | 'scheduled'
-  | 'managing'
-  | 'stale'
-
-// The prose lives here rather than in the host, which reports it verbatim: the
-// host is spawned fresh for every fire, so anything it must know is an import it
-// pays for on every spawn — and the bound's value is the server's business.
-const REFUSALS: Record<HookRefusalReason, string> = {
-  bound: `this hook has already acted ${HOOK_ACTION_BOUND} times on this task since a human last touched it`,
-  wedged: 'the task is wedged, holding a question for its human',
-  riding: 'the task is working again',
-  scheduled: 'the task has a ride scheduled, which landing would delete',
-  managing:
-    'managed tasks the task launched are still working or have results it has not read, and landing would end them',
-  stale:
-    'the task has moved on since this fire was recorded, so the finding is out of date',
-}
-
-export class HookRefusal extends Error {
-  constructor(readonly reason: HookRefusalReason) {
-    super(REFUSALS[reason])
-    this.name = 'HookRefusal'
-  }
 }
 
 // Claim a fire as in flight. Refuses when it is already claimed (a re-dispatch

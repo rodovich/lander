@@ -143,15 +143,11 @@ export type Ride = {
 // inside the task-file mutation lock, and does no resolution — which hooks a
 // tree declares is a git question the daemon answers, later, off the sweep.
 //
-// The entry is durable and cleared only on a completion report, so an
-// interrupted dispatch is retried. That is what makes the fire id load-bearing
-// rather than decorative: accepted actions are recorded against it, so a retry
-// of the same fire cannot act twice.
+// The entry is durable and cleared on a completion report, not on dispatch, so
+// an interrupted dispatch is retried.
 
 export type PendingHook = {
-  // `fire-<seq>-<epoch36>`. The counter is persisted so it cannot restart, and
-  // the timestamp is belt — an id that could recur would silently dedupe a
-  // genuine action into a no-op against a pruned action record.
+  // `fire-<seq>-<epoch36>`. The counter is persisted so an id never recurs.
   id: string
   // landed | unlanded | wedged | unwedged | ride-ended.
   trigger: string
@@ -169,18 +165,6 @@ export type PendingHook = {
   // hook), not the entry: with two hooks declared for one trigger and one held,
   // a per-entry re-dispatch would re-run the finished body too.
   done?: string[]
-  // The path of the hook whose own action caused this fire, when one did.
-  // Dispatch skips that hook for this entry and no other, which is what lets a
-  // hook-initiated landing chain into another hook — the chaining the design
-  // wants — while the hook that landed the target is not woken by its own
-  // landing.
-  //
-  // It covers the status crossings only. `ride-ended` fires are minted by
-  // recordRideEnded from applyDone and the crashed branch, where no route and no
-  // principal are in scope, so a nudge → ride → ride-ended cycle cannot be
-  // labeled here; that loop is bounded by the action bound instead, which is
-  // what hooks.md §8 says bounds it.
-  byHook?: string
 }
 
 // How many undispatched fires a task may hold. A ceiling rather than a
@@ -231,172 +215,6 @@ export function recordHookFire(
   return { entry, dropped }
 }
 
-// ── The action bound and the retry dedupe ──────────────────────────────────
-//
-// One record, on the TARGET. A counter keyed by (hook, target) IS a set of
-// accepted actions with its size taken, so the runaway bound and the retry
-// dedupe are the same structure rather than two that must agree.
-//
-// The bound counts ACTIONS, not fires: a supervisor that correctly finds nothing
-// on ten consecutive rides must stay armed. It resets on human contact, the one
-// signal a runaway cannot manufacture — and neither an action nor a message from
-// another task may reset it.
-
-export type HookAction = {
-  // The hook's PATH, which is its identity. Not its display name: two hooks can
-  // share a filename at different triggers, and the bound is per hook.
-  hook: string
-  fireId: string
-  // The body's `opts.key` when it gave one, else a host-minted ordinal within
-  // the fire. Never a hash of a body-composed payload: the payload is the body's,
-  // so a message carrying a timestamp hashes differently on a retry and acts
-  // twice — and hooks.md §8 states retry-safety as a PLATFORM guarantee, which a
-  // body-derived key can only deliver for bodies that happen to be deterministic.
-  key: string
-  kind: 'nudge' | 'land' | 'launch'
-  at: string
-  // What a launch produced, so a retry that is deduped can answer the body with
-  // the task the original created rather than with nothing. Absent for the verbs
-  // that act on the target itself, which produce no id.
-  taskId?: string
-}
-
-// How many actions one hook may take against one target between human contacts.
-export const HOOK_ACTION_BOUND = 3
-// How many entries the record keeps. A long-lived task's record must not grow
-// without bound on a 2-second list poll.
-export const MAX_HOOK_ACTIONS = 50
-
-type HookActionTask = {
-  hookActions?: HookAction[]
-  hookActionsResetAt?: string
-}
-
-// The action already recorded for this (hook, fire, key), if there is one.
-//
-// Checked by a route BEFORE its refusals, not only inside acceptHookAction: an
-// action a retry re-presents was already delivered, so the honest answer is
-// "done" whatever the target's state has become since. Refusing it as `stale`
-// would put a note on the timeline saying a finding was dropped when it was in
-// fact sent, and would leave the host's ordinal unadvanced — so the next action
-// of that run would re-present a key already spent.
-export function hookActionTaken(
-  task: { hookActions?: HookAction[] },
-  action: Pick<HookAction, 'hook' | 'fireId' | 'key'>,
-): HookAction | undefined {
-  return (task.hookActions ?? []).find(
-    (a) => a.hook === action.hook && a.fireId === action.fireId && a.key === action.key,
-  )
-}
-
-// Accept an action against this target, or refuse it.
-//
-// Called only from inside a `mutateTask` callback, so the check and the write are
-// one atomic read-modify-write on the target's file — two concurrent fires cannot
-// both see room under the bound.
-//
-// The caller must run every OTHER refusal (a wedged target, a riding one) BEFORE
-// this: a refusal that has already consumed a bounded slot would let three
-// unlucky dispatches — a fire lands up to a sweep plus a body's runtime after the
-// ride closed, by which time the target is often busy again — stand the hook down
-// until a human intervened, reporting `bound`, which reads exactly like a runaway
-// it correctly stopped.
-export function acceptHookAction(
-  task: HookActionTask,
-  action: Omit<HookAction, 'at'> & { at: string },
-): { ok: true; entry: HookAction; deduped?: true } | { ok: false; reason: 'bound' } {
-  const actions = (task.hookActions ??= [])
-
-  // The dedupe. An interrupted run is retried, so the same fire can present the
-  // same action twice; the second is a no-op that does NOT increment the bound —
-  // a retry storm must not exhaust it.
-  const existing = actions.find(
-    (a) => a.hook === action.hook && a.fireId === action.fireId && a.key === action.key,
-  )
-  if (existing) return { ok: true, entry: existing, deduped: true }
-
-  // The bound. Strictly greater than the reset stamp: both are millisecond
-  // `toISOString()`, so an action in the same millisecond as the reset is on the
-  // far side of it. Counted across kinds, because the loop it bounds can run
-  // through either verb.
-  const since = task.hookActionsResetAt ?? ''
-  const taken = actions.filter((a) => a.hook === action.hook && a.at > since).length
-  if (taken >= HOOK_ACTION_BOUND) return { ok: false, reason: 'bound' }
-
-  const entry: HookAction = { ...action }
-  actions.push(entry)
-  if (actions.length > MAX_HOOK_ACTIONS)
-    actions.splice(0, actions.length - MAX_HOOK_ACTIONS)
-  return { ok: true, entry }
-}
-
-// Undo an accepted action, for the one caller that can find out afterwards that
-// it did not happen: a launch whose task file failed to write.
-//
-// Without it the record names a task that does not exist, and `hookActionTaken`
-// runs ahead of every refusal — so every retry of that fire is answered "already
-// done" with an id that resolves to nothing, permanently. Deleting also refunds
-// the bounded slot, which is right: the bound exists to stop a hook acting
-// repeatedly ON A TARGET, and an action that created nothing is not an action to
-// bound. A body looping on failed creates is bounded by its own timeout and
-// produces no effect while it does.
-export function dropHookAction(
-  task: { hookActions?: HookAction[] },
-  action: Pick<HookAction, 'hook' | 'fireId' | 'key'>,
-): void {
-  const actions = task.hookActions
-  if (!actions) return
-  const at = actions.findIndex(
-    (a) => a.hook === action.hook && a.fireId === action.fireId && a.key === action.key,
-  )
-  if (at >= 0) actions.splice(at, 1)
-}
-
-// The fire an action is being taken for, if it is still the fire that was
-// recorded — otherwise undefined, and the action must be refused.
-//
-// A fire can be held: by a daemon drain, by the concurrency cap, by a dispatch
-// timeout that leaves the body alive. It can therefore outlive the state it was
-// recorded against, and acting then is how a supervision nudge becomes an
-// accidental reopen of a task that landed in the meantime, carrying a finding
-// about work two segments old.
-//
-// Three ways a fire goes stale, and the first is the cheapest signal there is:
-//
-//   1. **It is no longer pending.** Entries are cleared only when every hook has
-//      reported, so a fire that has left the list is a fire that finished — and
-//      this presentation is a straggler.
-//   2. **The target crossed a notable status since.** Landing is the dangerous
-//      one (the nudge would reopen it), but every crossing means the task moved
-//      somewhere the finding did not anticipate.
-//   3. **A human said something since.** A user message opens a new segment, so
-//      the target is working on a newer instruction and a finding about the
-//      previous one is exactly the "two segments old" case.
-//
-// Checked here rather than in each body's own guards: a body that forgets is the
-// failure mode this exists to prevent, and the platform holds the fire.
-export function freshHookFire(
-  task: { pendingHooks?: PendingHook[]; items?: Item[] },
-  fireId: string,
-): PendingHook | undefined {
-  const entry = (task.pendingHooks ?? []).find((f) => f.id === fireId)
-  if (!entry) return undefined
-  const since = entry.at
-  for (const it of task.items ?? []) {
-    if (it.at <= since) continue
-    if (it.kind === 'event' && CROSSINGS.has(it.eventKind)) return undefined
-    if (it.kind === 'message' && it.role === 'user') return undefined
-  }
-  return entry
-}
-
-const CROSSINGS = new Set<TaskEvent['kind']>([
-  'landed',
-  'unlanded',
-  'wedged',
-  'unwedged',
-])
-
 // Record that a ride ended, for the `ride-ended` trigger.
 //
 // Called where a ride actually TRANSITIONS TO CLOSED with an outcome — a rule,
@@ -410,8 +228,7 @@ const CROSSINGS = new Set<TaskEvent['kind']>([
 //
 // `interrupted` is not recorded at all. An interrupt is a deliberate stop by a
 // human or a sibling, which has already recorded its own status crossing with
-// the right principal; firing supervision there is the "nudge it back to work
-// and undo the interrupt" failure the design names. This does NOT swallow the
+// the right principal. This does NOT swallow the
 // mechanical-failure case the trigger exists for: an idle-timeout kill settles
 // `{ interrupted: false, exitCode: 1 }`, so it arrives here as `error`.
 export function recordRideEnded(
@@ -549,19 +366,14 @@ export function attributedPrompt(m: {
 
 export type MessageItem = ItemCommon & {
   kind: 'message'
-  // `hook` is a task hook's nudge: a finding appended and driven as a turn. It is
-  // deliberately not `user` — it would otherwise enter lastTurnPrompts (so a
-  // failed turn would re-send the hook's words as the user's) and a hook reading
-  // "the user's messages" would read a previous hook's output as user intent.
-  // Not `flow` either, which would make it indistinguishable from the target's
-  // own assistant output.
+  // `hook` is a message a task hook sent with the since-removed `ctx.nudge`,
+  // still present in older records. It was queued as a prompt, so readers of
+  // the prompt queue and turn boundaries count it alongside `user`.
   role: 'user' | 'flow' | 'hook'
   text: string
   // Who spoke, when it was not the task's human: the hook on a `hook` message,
   // or on a `user` message the task that put it there, or lander telling the
-  // task why it woke. Carried rather than left to be parsed out of the
-  // attributed text: `path` is a hook's identity, and a body asking "did I
-  // already nudge this span" must not have to regex a display prefix.
+  // task why it woke.
   from?: HookSender | TaskSender | LanderSender
   attachments?: Attachment[]
   // Set on a user message once a queued batch delivers it: the ride that consumed
@@ -849,30 +661,6 @@ export function pushTaskActionItem(
   return item
 }
 
-// Append a task hook's nudge: a finding the hook wants the target to act on,
-// queued as a prompt like a message and recorded as its own role.
-//
-// The text carries the attribution (`From hook <name>:`) because a prompt has no
-// roles — the agent sees only the joined queue — while `from` carries the
-// identity structurally, for anything that needs to ask which hook spoke.
-export function pushHookMessageItem(
-  task: { items?: Item[] },
-  text: string,
-  from: HookSender,
-  at: string,
-): MessageItem {
-  const item: MessageItem = {
-    id: nextItemId(task, at),
-    at,
-    kind: 'message',
-    role: 'hook',
-    text,
-    from,
-  }
-  ;(task.items ??= []).push(item)
-  return item
-}
-
 // Append a hook run's report (out of any ride, like a user message or an event).
 //
 // Deliberately does NOT bump `updatedAt`: the sidebar sorts on it, so a report
@@ -1126,8 +914,6 @@ export function publicTask<T extends object>(
   | 'flowState'
   | 'flowStateRev'
   | 'hookFireSeq'
-  | 'hookActionsResetAt'
-  | 'hookActions'
   | 'watchState'
   | 'childrenSeen'
 > & { flow: string } {
@@ -1141,15 +927,12 @@ export function publicTask<T extends object>(
     // rides back to the flow on start-run, never over HTTP. Absent today.
     flowState: _fs,
     flowStateRev: _fsr,
-    // Hook bookkeeping with no reader outside this process: a fire-id counter,
-    // the timestamp the action bound resets from, and the accepted actions it
-    // counts. `pendingHooks` DOES ride out — "was a fire ever recorded" is the
-    // first question anyone debugging a hook asks, and it is self-contained —
-    // but every field served here is a promise to callers who never run this
-    // code. `hookActions` in particular would be a promise worth nothing:
-    // without the reset stamp beside it, a reader cannot compute the bound,
-    // which is the only question the list answers.
+    // The fire-id counter, with no reader outside this process. `pendingHooks`
+    // DOES ride out — "was a fire ever recorded" is the first question anyone
+    // debugging a hook asks.
     hookFireSeq: _hfs,
+    // Tasks saved while hooks could act on them still carry the action record
+    // and the timestamp its bound reset from. No code reads either.
     hookActionsResetAt: _hra,
     hookActions: _ha,
     // Each watcher's private state, which means nothing to a reader.
@@ -1217,8 +1000,6 @@ export function publicTask<T extends object>(
   | 'flowState'
   | 'flowStateRev'
   | 'hookFireSeq'
-  | 'hookActionsResetAt'
-  | 'hookActions'
   | 'watchState'
   | 'childrenSeen'
   > & { flow: string }
@@ -1249,8 +1030,7 @@ export function taskSummary<T extends object>(task: T) {
     // `pendingHooks` goes too. It is capped and small, but this projection feeds
     // the link-resolution poll, whose whole purpose is to be id/slug/title/status
     // and nothing else — it was made to shrink that payload, and quietly
-    // re-growing it is the one thing it must not do. (`hookActions` needs no
-    // strip here: publicTask, which this projects, already drops it.)
+    // re-growing it is the one thing it must not do.
     pendingHooks: _pending,
     scheduledMessages: scheduled,
     ...rest
@@ -1380,14 +1160,10 @@ export function recordStatusTransition(
   next: string,
   at: string,
   by: string,
-  // The hook whose action caused this crossing, when one did. Rides onto the
-  // fire so dispatch can skip that hook and only that hook.
-  byHook?: string,
   reason?: string,
 ): void {
   const prev = task.status
   if (prev === next) return
-  const cause = byHook ? { byHook } : {}
   // Entering a notable status records the arrival (and only the arrival, when
   // moving straight between two notable ones).
   if (next === 'wedged') {
@@ -1396,7 +1172,7 @@ export function recordStatusTransition(
       { eventKind: 'wedged', title: task.title, ...(reason ? { reason } : {}) },
       at,
     )
-    recordHookFire(task, { trigger: 'wedged', by, at, ...cause })
+    recordHookFire(task, { trigger: 'wedged', by, at })
     return
   }
   if (next === 'landed') {
@@ -1418,11 +1194,11 @@ export function recordStatusTransition(
     delete task.waitingFor
     delete task.watch
     delete task.watchState
-    recordHookFire(task, { trigger: 'landed', by, at, ...cause })
+    recordHookFire(task, { trigger: 'landed', by, at })
   } else if (prev === 'wedged' || prev === 'landed') {
     const eventKind = prev === 'wedged' ? 'unwedged' : 'unlanded'
     pushEventItem(task, { eventKind, title: task.title }, at)
-    recordHookFire(task, { trigger: eventKind, by, at, ...cause })
+    recordHookFire(task, { trigger: eventKind, by, at })
     // A revived task's own last act was `lander wedge`/`lander land`, and its
     // resumed session remembers that and nothing else — so left alone it reports
     // itself as still wedged/landed on the next turn. Stamp the crossing here,

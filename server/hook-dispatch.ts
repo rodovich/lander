@@ -3,13 +3,10 @@
 //
 // Nothing durable is created before a body decides. No task, no run, no ride, no
 // title generation — a fire that decides to do nothing costs a process and zero
-// tokens, which is the property the whole shape exists to preserve (a judgment
-// task reading a conversation can cost as much as the ride it is judging).
+// tokens.
 //
-// The bookkeeping unit is **(fire, hook)**, not the fire. "Many hooks per
-// trigger" is one of the design's headline properties, and with two declared and
-// one held, a per-fire re-dispatch would re-run the finished body too — whose
-// direct effects are explicitly not deduped.
+// The bookkeeping unit is **(fire, hook)**, not the fire: with two hooks declared
+// and one held, a per-fire re-dispatch would re-run the finished body too.
 //
 // Every outcome but a hold finishes the hook for the fire, failures included: an
 // error or timeout is recorded, not repeated. A **hold** — no daemon, no answer,
@@ -161,11 +158,7 @@ async function dispatchTask(
   const file = path.join(project.dataDir, `${id}.json`)
   const lockKey = taskKey(project.slug, id)
 
-  const task = await readTask<{
-    pendingHooks?: PendingHook[]
-    hookOrigin?: { path?: string; projectSlug?: string }
-    spawnedBy?: string
-  }>(project.dataDir, id)
+  const task = await readTask<{ pendingHooks?: PendingHook[] }>(project.dataDir, id)
   if (!task?.pendingHooks?.length) return
 
   for (const entry of [...task.pendingHooks]) {
@@ -188,25 +181,11 @@ async function dispatchTask(
     // for the rest of the sweep too.
     if (!resolved.ok) return
 
-    // Two exemptions, and they are different questions. `hookOrigin` exempts a
-    // hook from the whole life of a task it launched; `byHook` exempts it from
-    // the single fire its own action caused — so a hook-initiated landing still
-    // reaches the other hooks selected for it, while not waking the hook that
-    // landed the target.
-    const originApplies =
-      task.hookOrigin?.projectSlug === project.slug ||
-      (task.hookOrigin?.projectSlug === undefined && task.spawnedBy === undefined)
-    const exempt = new Set(
-      [originApplies ? task.hookOrigin?.path : undefined, entry.byHook].filter(Boolean),
-    )
-    const eligible = (h: HookOutcome): boolean => !exempt.has(h.path)
     const done = new Set(entry.done ?? [])
     // Both selection axes are path segments, so a hook that does not apply to
     // this principal was never listed and is never dispatched — no process, no
     // import, no approval question.
-    const applicable = resolved.hooks.hooks.filter(
-      (h) => eligible(h) && !done.has(h.path),
-    )
+    const applicable = resolved.hooks.hooks.filter((h) => !done.has(h.path))
 
     for (const hook of applicable) {
       // No approved version anywhere in this path's ancestry. Marked done with
@@ -231,13 +210,8 @@ async function dispatchTask(
       if (done.size) e.done = [...done]
     })
     // Every applicable hook is finished for this fire (or there were none to
-    // begin with, which is the common case in a project with no hooks). This
-    // must apply the SAME eligibility as the dispatch loop above: an exempt hook
-    // never reports, so counting it here would leave the entry unclearable —
-    // re-resolved every sweep until the task is archived.
-    const remaining = resolved.hooks.hooks.filter(
-      (h) => eligible(h) && !done.has(h.path),
-    )
+    // begin with, which is the common case in a project with no hooks).
+    const remaining = resolved.hooks.hooks.filter((h) => !done.has(h.path))
     if (!remaining.length) await clearFire(file, lockKey, entry.id)
   }
 }
@@ -282,11 +256,9 @@ async function dispatchOne(
   // refuse it forever.
   const cred = mintHookCredential({
     project: project.slug,
-    target: id,
     fireId: entry.id,
     path: hook.path,
     blob: hook.runs!,
-    name: hook.name,
   })
 
   let response
