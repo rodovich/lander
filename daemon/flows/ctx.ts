@@ -1124,13 +1124,10 @@ export function createCtxRuntime(
     relaunch: notImplemented('relaunch'),
     land: notImplemented('land'),
     flow: notImplemented('flow'),
-    // A one-shot with this task's own provider. Same core as a hook body's
-    // `ctx.assist`, wrapped to this surface's contract rather than that one's:
-    // README documents it as returning the trimmed reply and aborting the flow
-    // on a non-zero exit, and this ctx's rule is that errors are THROWN so a
-    // driver can handle a failure instead of vanishing. A hook body gets a
-    // result object instead, because it must be able to report that judgment was
-    // unavailable.
+    // A one-shot with this task's own provider. README documents it as
+    // returning the trimmed reply and aborting the flow on a non-zero exit, and
+    // this ctx's rule is that errors are THROWN so a driver can handle a failure
+    // instead of vanishing.
     assist: async (...args: unknown[]) => {
       const [prompt, ...material] = args.map((a) => String(a))
       if (!prompt) throw new Error('assist: a prompt is required')

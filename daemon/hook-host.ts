@@ -31,7 +31,6 @@ import net from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { HookRunReport } from '../server/protocol'
-import { isAssistProvider, runAssist, type AssistResult } from './assist'
 import { gitExec } from './hooks'
 import { endStdin, isEntry, readInputLine } from './processes'
 import type { HookHostInput } from './hook-run'
@@ -158,113 +157,13 @@ async function checkApproval(
 
 type HookCtx = ReturnType<typeof buildCtx>
 
-// What a bounded action answers. Named failure modes rather than one `refused`:
-// "the hook stopped itself" has to be distinguishable from "the hook found
-// nothing", and a credential this server no longer holds is nobody's fault.
-export type HookActionResult =
-  | {
-      ok: true
-      deduped?: true
-      // What a launch created. A deduped launch answers with the task the
-      // original attempt produced, so a retry leaves the body holding the same
-      // handle its first run did.
-      id?: string
-    }
-  | {
-      ok: false
-      reason:
-        | 'bound'
-        | 'wedged'
-        | 'riding'
-        | 'scheduled'
-        | 'managing'
-        | 'stale'
-        | 'credential-unknown'
-        | 'error'
-      error?: string
-    }
-
 function buildCtx(input: HookHostInput, reports: string[]) {
   const { run } = input
-  const targetPath = `/tasks/${encodeURIComponent(run.target.id)}`
   let cached: unknown
 
-  // The dedupe key's ordinal, per kind, per INVOCATION — and it advances only
-  // when the server accepted the action.
-  //
-  // Both halves are load-bearing. Minted per invocation, a retry (which is a
-  // fresh host process) restarts at zero and so presents the same keys as the
-  // original, which is what lets the server recognize a repeat; derived instead
-  // from the target's stored actions it would never collide, because the
-  // original's entries push the count past them. Advanced only on acceptance,
-  // an attempt the server never recorded — a transport failure, or the
-  // `credential-unknown` this server answers on every restart — leaves the next
-  // action at the same ordinal, where a retry will meet it. Advancing at
-  // composition time instead would offset the retry by one and deliver the
-  // action twice.
-  const ordinals: Record<string, number> = { nudge: 0, land: 0, launch: 0 }
-
-  async function act(
-    kind: 'nudge' | 'land' | 'launch',
-    explicitKey: string | undefined,
-    send: (key: string) => Promise<Response>,
-  ): Promise<HookActionResult> {
-    const key = explicitKey ?? `${kind}#${ordinals[kind]}`
-    let res: Response
-    try {
-      res = await send(key)
-    } catch (e) {
-      return {
-        ok: false,
-        reason: 'error',
-        error: `could not reach the server: ${e instanceof Error ? e.message : String(e)}`,
-      }
-    }
-    const body = (await res.json().catch(() => ({}))) as {
-      ok?: boolean
-      deduped?: boolean
-      id?: string
-      reason?: string
-      error?: string
-    }
-    if (res.ok && body.ok) {
-      // A deduped action still occupies its ordinal: it IS the action the
-      // original took, so the next one belongs at the next slot.
-      if (!explicitKey) ordinals[kind]++
-      return {
-        ok: true,
-        ...(body.deduped ? { deduped: true as const } : {}),
-        ...(typeof body.id === 'string' ? { id: body.id } : {}),
-      }
-    }
-    const reason =
-      body.reason === 'bound' ||
-      body.reason === 'wedged' ||
-      body.reason === 'riding' ||
-      body.reason === 'scheduled' ||
-      body.reason === 'managing' ||
-      body.reason === 'stale' ||
-      body.reason === 'credential-unknown'
-        ? body.reason
-        : 'error'
-    const error = body.error ?? `the server refused the ${kind} (${res.status})`
-    // A refusal says so on the timeline whatever the body does with the result.
-    // The bound is the mechanism that keeps a runaway visible, so a body that
-    // ignores the return value must not be able to make it the quietest thing in
-    // the system — it would leave a fire that acted on nothing and said nothing.
-    // A dedupe is not reported: a retry correctly no-op'ing is not a finding, and
-    // `credential-unknown` is this server having restarted, which is nobody's.
-    if (reason !== 'credential-unknown' && reason !== 'error')
-      reports.push(`lander refused this hook's ${kind}: ${error}`)
-    return { ok: false, reason, error }
-  }
-
-  // The target's public record, fetched once. A free function rather than a
-  // method so `assist` can reach it without `this` — a body that destructures
-  // ctx is doing something ordinary, and would otherwise get a TypeError.
   async function readTarget(): Promise<unknown> {
     if (cached !== undefined) return cached
-    const res = await callServer(run, targetPath)
+    const res = await callServer(run, `/tasks/${encodeURIComponent(run.target.id)}`)
     if (!res.ok) throw new Error(`could not read the target (${res.status})`)
     cached = await res.json()
     return cached
@@ -331,107 +230,6 @@ function buildCtx(input: HookHostInput, reports: string[]) {
         child.on('close', (code) => resolve({ code: code ?? -1, stdout, stderr }))
         endStdin(child, opts.input)
       })
-    },
-    // Append a finding to the target and drive a turn, without the side effects
-    // an ordinary message carries: its wakeup stays armed, an advisory ask
-    // survives, and the item is recorded as the hook's rather than the user's.
-    //
-    // Bounded and deduped by the server, against the target's own record. The
-    // three failure modes are named rather than collapsed into one refusal,
-    // because "the hook stopped itself" is only distinguishable from "the hook
-    // found nothing" if the body can tell them apart too.
-    nudge(text: string, opts: { key?: string } = {}): Promise<HookActionResult> {
-      return act('nudge', opts.key, (key) =>
-        callServer(run, `${targetPath}/messages`, {
-          method: 'POST',
-          body: { message: String(text), key },
-        }),
-      )
-    },
-    // Reason over inputs the body has already assembled, with the target's own
-    // provider — so a Codex task's hook judges with Codex and no body branches
-    // on a provider name.
-    //
-    // The provider comes from the target's SERVED flow, not from the wire's
-    // `target.flow`: `taskCheckout` omits the `?? 'claude'` fallback, so that
-    // field is absent for exactly the population that predates the `agent` field
-    // — legacy Claude tasks — and would be read as "no provider". It is never
-    // taken from the environment, which is the daemon's rather than the
-    // target's and silently answers claude when unset.
-    async assist(
-      prompt: string,
-      opts: { timeoutMs?: number } = {},
-    ): Promise<AssistResult> {
-      let flow: unknown
-      try {
-        flow = ((await readTarget()) as { flow?: unknown }).flow
-      } catch (e) {
-        return {
-          ok: false,
-          error: `could not read the target to resolve its provider: ${
-            e instanceof Error ? e.message : String(e)
-          }`,
-        }
-      }
-      if (!isAssistProvider(flow))
-        return {
-          ok: false,
-          error:
-            `no one-shot provider for a target on flow '${String(flow)}'. ` +
-            `Announced flows declare no provider, so a body judging one must ` +
-            `reach for ctx.spawn instead.`,
-        }
-      return runAssist({
-        provider: flow,
-        prompt: String(prompt),
-        // Where the rest of the body runs. The assist is not the one thing in a
-        // hook body standing somewhere else.
-        cwd: input.projectRoot,
-        ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
-      })
-    },
-    // Create a task, for judgment that has to explore.
-    //
-    // The other half of hooks.md §9's split: reasoning over inputs the body
-    // already holds is `assist`, and deciding which of a project's conventions
-    // apply — which depends on what changed — cannot enumerate its inputs in
-    // advance and needs an agent with a real tool envelope and a transcript.
-    //
-    // The new task inherits the TARGET's provider unless the body names one, and
-    // carries the hook's origin, so neither its own landing nor its descendants'
-    // wake the hook that started it.
-    launch(
-      message: string,
-      opts: { title?: string; flow?: string; key?: string } = {},
-    ): Promise<HookActionResult> {
-      return act('launch', opts.key, (key) =>
-        callServer(run, '/tasks', {
-          method: 'POST',
-          body: {
-            message: String(message),
-            key,
-            ...(opts.title ? { title: String(opts.title) } : {}),
-            ...(opts.flow ? { flow: String(opts.flow) } : {}),
-          },
-        }),
-      )
-    },
-    // End the target, when the judgment is that it is finished.
-    //
-    // Bounded by the same record as the nudge, and refused on a target that is
-    // wedged, still working, or waiting on a wakeup — that last because landing
-    // deletes an armed trigger, which would make "a wrongly landed task is
-    // revived by a reply" false in exactly the case a supervisor meets most.
-    //
-    // Landing fires a `landed` trigger, so a landing can chain into review; the
-    // fire records this hook as its cause, so it does not come back here.
-    land(opts: { key?: string } = {}): Promise<HookActionResult> {
-      return act('land', opts.key, (key) =>
-        callServer(run, targetPath, {
-          method: 'PATCH',
-          body: { status: 'landed', key },
-        }),
-      )
     },
     // What happened, for the target's timeline. A body that reports nothing
     // leaves no item — the report is the finding, not the fire.

@@ -38,7 +38,6 @@ To tear down what a task's worktree leaves behind, such as its databases, use th
 | `agent` | the task itself, e.g. `lander land` with no id |
 | `task` | another task, e.g. a parent landing its child |
 | `system` | lander itself or an unidentified caller: wedges from failed turns, usage limits and outages; scheduled deliveries, including the user's own `lander send --date`; `--await` wakes |
-| `hook` | another hook's `ctx.land` or `ctx.nudge` |
 | `any` | all of the above |
 
 Every fire runs both `<trigger>/<by>/` and `<trigger>/any/`. `ride-ended` is only
@@ -95,29 +94,7 @@ The function receives `ctx`:
   timeout and resolves `{ code, stdout, stderr }` (`code` is -1 if it couldn't
   start). `cwd` defaults to the project root; pass `ctx.target.cwd` to work in
   the task's checkout.
-- `ctx.assist(prompt, { timeoutMs? })` — a one-shot model call with the task's
-  provider, run in the project root. Resolves `{ ok: true, text }` or
-  `{ ok: false, error }`.
-- `ctx.nudge(text)` — sends the task a message and starts a turn.
-- `ctx.land()` — lands the task.
-- `ctx.launch(message, { title?, flow? })` — creates a task.
 - `ctx.report(text)` — adds a line to the hook's item on the task's timeline.
-
-`nudge`, `land` and `launch` resolve `{ ok: true }` (with the new task's `id`
-for `launch`) or `{ ok: false, reason, error }`, and a refusal is reported on the
-timeline automatically. Lander refuses all three:
-
-- past three actions by one hook on one task, until the user next acts on that
-  task in the UI;
-- once the task has landed, wedged, been revived, or received a user message
-  since the trigger.
-
-It also refuses `nudge` while the task is wedged, and `land` while it is wedged,
-working, waiting on a scheduled ride, or waiting on managed tasks it launched.
-
-A hook's own `land` or `nudge` doesn't fire that hook again, but the ride a
-`nudge` starts does end, so a `ride-ended` hook that nudges will see its own
-nudge's ride. Tasks a hook launches never fire that hook.
 
 ## Results appear on the task's timeline
 
@@ -133,14 +110,14 @@ fire.
 
 ## Example
 
-Ask the task to finish what a failed ride left undone, when the ride that ended
-was an error: `.lander/hooks/ride-ended/system/retry.js`.
+Typecheck the task's checkout when its agent lands it, and report a failure on
+its timeline: `.lander/hooks/landed/agent/typecheck.js`.
 
 ```js
 export const meta = { api: 1 }
 
 export default async function (ctx) {
-  const { ok } = await ctx.nudge('Your last ride ended in an error. Check where it stopped and continue.')
-  if (ok) ctx.report('asked the task to continue')
+  const { code, stdout } = await ctx.spawn('npm', ['run', 'typecheck'], { cwd: ctx.target.cwd })
+  if (code !== 0) ctx.report(`typecheck failed:\n${stdout.slice(-2000)}`)
 }
 ```

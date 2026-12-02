@@ -699,8 +699,6 @@ process.stdout.write('  ${command} reply  \\n')
       await runFlow(h, async (ctx) => {
         const reply = await ctx.assist('summarize:', 'notes')
         // The flow contract is the reply itself, trimmed — not a result object.
-        // A hook body gets the object, because it has to be able to report that
-        // judgment was unavailable; a driver flow throws instead.
         expect(reply).toBe('claude reply')
         return { exitCode: 0 }
       })

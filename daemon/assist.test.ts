@@ -1,4 +1,4 @@
-// The one-shot both a hook body and a driver flow reason through.
+// The one-shot a driver flow reasons through.
 //
 // Driven with an injected spawn: the real thing shells out to a provider, which
 // costs money, needs credentials, and would make a pre-commit gate depend on a
@@ -137,9 +137,9 @@ describe('assistArgv', () => {
 
   // Probed: at a project root `codex exec` defaults to workspace-write and
   // reports WRITE=yes. Claude grants no write in a one-shot, so without this the
-  // same hook would be able to modify the repository under one provider and not
-  // the other — which is the neutrality this verb exists to provide.
-  it('does not let a Codex judge inherit write access to the target', () => {
+  // same call would be able to modify the repository under one provider and not
+  // the other.
+  it('does not let a Codex one-shot inherit write access to the checkout', () => {
     const { args } = assistArgv('codex', 'x', {})
     expect(args.slice(0, 3)).toEqual(['exec', '--sandbox', 'read-only'])
   })
@@ -166,8 +166,6 @@ describe('runAssist', () => {
     expect(calls[0].opts.cwd).toBe('/tmp/somewhere-else')
   })
 
-  // A body must be able to report that judgment was unavailable, so none of
-  // these throw and none of them exit the process.
   it('reports a non-zero exit as a result rather than throwing', async () => {
     const { child, promise } = harness()
     child.stderr.emit('data', Buffer.from('credentials missing'))

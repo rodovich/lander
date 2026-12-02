@@ -1071,7 +1071,7 @@ function ensureAgyAssistProject(env = process.env) {
 //
 // The clamp is the point. Unclamped, a one-shot inherits the project's own
 // pre-approved tool rules — and this repository grants Bash(git:*), which
-// reaches `git reset --hard`. A judge asked a question should not be able to
+// reaches `git reset --hard`. A one-shot asked a question should not be able to
 // destroy the uncommitted work of whoever asked it.
 function assistLaunch(agent, text, env) {
   if (agent === 'codex') {
@@ -1090,7 +1090,7 @@ function assistLaunch(agent, text, env) {
         // not unless told otherwise.
         '--skip-git-repo-check',
         // After the clamp deliberately: --sandbox overrides a profile asking for
-        // workspace-write, so a deployment profile cannot widen a judge back out.
+        // workspace-write, so a deployment profile cannot widen a one-shot back out.
         ...(profile ? ['--profile', profile] : []),
         ...overrides.flatMap((entry) => ['--config', entry]),
         // `--` so a prompt starting with a hyphen is the prompt, not an option.
