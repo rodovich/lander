@@ -1770,7 +1770,8 @@ describe('privileged paths by principal', () => {
     expect(await poolOf('solo-child')).toBe('archived')
   })
 
-  it('refuses to archive a task while a managed task under it is riding, moving nothing', async () => {
+  // No daemon is connected in this block, so the interrupt never lands.
+  it('refuses to archive a task while a managed task under it keeps riding, moving nothing', async () => {
     await seedTask('busy-parent', { status: 'landed' })
     await seedTask('busy-child', { ...managedBy('busy-parent'), status: 'landed' })
     await seedTask('busy-grandchild', {
@@ -1781,7 +1782,7 @@ describe('privileged paths by principal', () => {
     const res = await archive('busy-parent', ui)
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({
-      error: 'cannot archive a task while task busy-grandchild, which it manages, is riding',
+      error: 'cannot archive a task while task busy-grandchild, which it manages, is still riding',
     })
     for (const id of ['busy-parent', 'busy-child', 'busy-grandchild'])
       expect(await poolOf(id)).toBe('tasks')
@@ -4266,6 +4267,23 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
       )
     expect((await readRaw('end-child')).status).toBe('riding')
     expect((await readRaw('end-grandchild')).status).toBe('wedged')
+  })
+
+  it('stops the run of a managed task under an archived task, and archives it too', async () => {
+    await seed('arch-stop-parent', { status: 'landed' })
+    await seed('arch-stop-child', {
+      ...managedBy('arch-stop-parent'),
+      runId: 'run-arch-stop-child',
+      rides: [{ id: 'run-arch-stop-child', startedAt: AT }],
+    })
+    const archived = post(`/api/${slug}/tasks/arch-stop-parent/archive`, {})
+    await waitFor(() => received.some((m) => m.type === 'interrupt' && m.runId === 'run-arch-stop-child'))
+    // The interrupt goes unanswered here, so close the ride the archive is waiting on.
+    await seed('arch-stop-child', managedBy('arch-stop-parent'))
+    expect((await archived).status).toBe(200)
+    expect(await readdir(path.join(dataRoot, 'archived'))).toEqual(
+      expect.arrayContaining(['arch-stop-parent.json', 'arch-stop-child.json']),
+    )
   })
 
   it('stops the run of a managed task under a landed task', async () => {

@@ -1547,6 +1547,10 @@ async function managedDescendants(dir: string, id: string): Promise<string[]> {
   return [...found]
 }
 
+// Tasks with an archive under way. Each counts as archived from its start, so a
+// task it manages that is still due a turn is wedged rather than started.
+const archiving = new Set<string>()
+
 // The landed or archived task that manages this one, directly or through the
 // tasks between them. Undefined while every manager up the chain is active.
 async function endedManager(
@@ -1557,6 +1561,7 @@ async function endedManager(
   for (let t = task; t.managed && t.spawnedBy && !seen.has(t.spawnedBy); ) {
     const id = t.spawnedBy
     seen.add(id)
+    if (archiving.has(taskKey(project.slug, id))) return { id, archived: true }
     const live = await readTask(project.dataDir, id)
     if (!live)
       return (await readTask(project.archiveDir, id)) ? { id, archived: true } : undefined
@@ -3974,44 +3979,69 @@ app.post('/api/:project/tasks/:id/archive', async (c) => {
       return c.json({ error: `a task may only ${verb} tasks it launched` }, 403)
 
     const descendants = await managedDescendants(fromDir, id)
-    // Refused before anything moves, since moving a task back doesn't bring
-    // back the hook fires archiving it dropped.
-    if (archived)
-      for (const each of [...descendants, id]) {
-        const t = each === id ? task : await readTask(fromDir, each)
-        if (t && hasLiveRun(project.slug, each, t))
+    if (archived && hasLiveRun(project.slug, id, task))
+      return c.json({ error: 'cannot archive a task while it is riding' }, 409)
+    const key = taskKey(project.slug, id)
+    if (archived) archiving.add(key)
+    try {
+      // Refused before anything moves, since moving a task back doesn't bring
+      // back the hook fires archiving it dropped.
+      if (archived) {
+        const riding = async () => {
+          for (const child of descendants) {
+            const t = await readTask(fromDir, child)
+            if (t && hasLiveRun(project.slug, child, t)) return { child }
+          }
+        }
+        // Its managed tasks' runs stop, as when it lands. A task stays in
+        // `running` a moment after its ride closes, so wait on that too.
+        let busy = await riding()
+        if (busy) {
+          let sent = false
+          for (const child of descendants) {
+            const runId = (await readTask(fromDir, child))?.runId
+            if (runId) sent = sendToDaemon({ type: 'interrupt', runId }) || sent
+          }
+          const deadline = Date.now() + 3000
+          while (sent && busy && Date.now() < deadline) {
+            await sleep(50)
+            busy = await riding()
+          }
+        }
+        if (busy)
           return c.json(
-            {
-              error: `cannot archive a task while ${each === id ? 'it' : `task ${each}, which it manages,`} is riding`,
-            },
+            { error: `cannot archive a task while task ${busy.child}, which it manages, is still riding` },
             409,
           )
       }
-    const moved: string[] = []
-    let refusal: { of: string; reason: 'missing' | 'conflict' | 'riding' } | undefined
-    let movedTask: Task | undefined
-    for (const each of [...descendants, id]) {
-      const result = await moveTask(project, each, archived)
-      if ('moved' in result) {
-        moved.push(each)
-        if (each === id) movedTask = result.moved
-      } else if (each === id || result.refused !== 'missing') {
-        // A missing descendant was already moved by a request for the same family.
-        refusal = { of: each, reason: result.refused }
-        break
+      const moved: string[] = []
+      let refusal: { of: string; reason: 'missing' | 'conflict' | 'riding' } | undefined
+      let movedTask: Task | undefined
+      for (const each of [...descendants, id]) {
+        const result = await moveTask(project, each, archived)
+        if ('moved' in result) {
+          moved.push(each)
+          if (each === id) movedTask = result.moved
+        } else if (each === id || result.refused !== 'missing') {
+          // A missing descendant was already moved by a request for the same family.
+          refusal = { of: each, reason: result.refused }
+          break
+        }
       }
+      if (refusal) {
+        for (const back of moved) await moveTask(project, back, !archived)
+        if (refusal.reason === 'missing') return missing()
+        const child = refusal.of === id ? undefined : `task ${refusal.of}, which it manages,`
+        if (refusal.reason === 'conflict')
+          return c.json({ error: `${child ?? 'task'} already exists in destination pool` }, 409)
+        return c.json({ error: `cannot archive a task while ${child ?? 'it'} is riding` }, 409)
+      }
+      if (archived)
+        for (const one of moved) void releaseCheckoutIfAtRest(project.slug, one)
+      return c.json(publicTask({ ...movedTask!, archived }))
+    } finally {
+      archiving.delete(key)
     }
-    if (refusal) {
-      for (const back of moved) await moveTask(project, back, !archived)
-      if (refusal.reason === 'missing') return missing()
-      const child = refusal.of === id ? undefined : `task ${refusal.of}, which it manages,`
-      if (refusal.reason === 'conflict')
-        return c.json({ error: `${child ?? 'task'} already exists in destination pool` }, 409)
-      return c.json({ error: `cannot archive a task while ${child ?? 'it'} is riding` }, 409)
-    }
-    if (archived)
-      for (const one of moved) void releaseCheckoutIfAtRest(project.slug, one)
-    return c.json(publicTask({ ...movedTask!, archived }))
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
   }
