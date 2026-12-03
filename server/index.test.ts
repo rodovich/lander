@@ -4477,6 +4477,32 @@ describe('GET /api/:project/tasks/:id', () => {
 })
 
 describe('POST /api/:project/tasks/:id/seen and /unread', () => {
+  it('marks all settled updates read while leaving the open ride uncounted', async () => {
+    const { id } = await createTask('mark all read')
+    const file = path.join(tasksDir, `${id}.json`)
+    const task = JSON.parse(await readFile(file, 'utf8'))
+    const endedAt = '2026-01-01T00:01:00.000Z'
+    const openAt = '2026-01-01T00:02:00.000Z'
+    await writeFile(file, JSON.stringify({
+      ...task,
+      status: 'riding',
+      readThrough: '',
+      rides: [
+        { id: 'r1', startedAt: AT, endedAt },
+        { id: 'r2', startedAt: openAt },
+      ],
+      items: [
+        { id: 'm1', kind: 'message', role: 'flow', rideId: 'r1', at: AT, text: 'Done.' },
+        { id: 'n1', kind: 'event', eventKind: 'notified', at: AT },
+        { id: 'm2', kind: 'message', role: 'flow', rideId: 'r2', at: openAt, text: 'Working.' },
+      ],
+    }))
+
+    const res = await post(`/api/${slug}/tasks/${id}/seen`, { all: true })
+    expect(res.status).toBe(200)
+    expect(await readTaskField(id, 'readThrough')).toBe(endedAt)
+  })
+
   it('advances readThrough monotonically, and sets it back on unread', async () => {
     const { id } = await createTask('read marker')
     expect(typeof (await readTaskField(id, 'readThrough'))).toBe('string')

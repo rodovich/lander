@@ -62,6 +62,7 @@ import {
 } from './store'
 import { parseProjects, type Project } from './projects'
 import { conversationText } from '../shared/conversationText'
+import { readStamps, readThroughOf } from '../shared/readMarker'
 import {
   publicTask,
   taskSummary,
@@ -4299,10 +4300,7 @@ app.post('/api/:project/tasks/:id/allow', async (c) => {
   }
 })
 
-// Mark a task read up through the given ISO timestamp. Advances `readThrough`
-// monotonically — a stale or out-of-order `at` never moves the marker
-// backwards — so the browser can fire these freely as the viewer reads. This is
-// harmless view-state, so any authenticated caller may update it.
+// Harmless view-state, so any authenticated caller may update it.
 app.post('/api/:project/tasks/:id/seen', async (c) => {
   const project = PROJECT_BY_SLUG.get(c.req.param('project'))
   if (!project) return c.json({ error: 'unknown project' }, 404)
@@ -4310,13 +4308,16 @@ app.post('/api/:project/tasks/:id/seen', async (c) => {
     const id = c.req.param('id')
     if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
 
-    const body = await c.req.json<{ at?: unknown }>()
+    const body = await c.req.json<{ at?: unknown; all?: unknown }>()
     const at = typeof body.at === 'string' ? body.at : ''
-    if (!at) return c.json({ error: 'at is required' }, 400)
+    const all = body.all === true
+    if (!at && !all) return c.json({ error: 'at is required' }, 400)
 
     const updated = await mutateTaskInPools(project, id, (t) => {
-        if (!t.readThrough || at > t.readThrough) t.readThrough = at
-      })
+      const stamps = all ? readStamps(t) : null
+      const marker = stamps ? readThroughOf(stamps, stamps.length) : at
+      if (marker > (t.readThrough ?? '')) t.readThrough = marker
+    })
     if (!updated) return c.json({ error: noTask(id) }, 404)
     return c.json(publicTask(updated))
   } catch (e) {

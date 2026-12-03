@@ -1,8 +1,6 @@
 import { isUnread } from './readMarker'
 import type { TaskWithProject } from './types'
 
-// The status actions a task's kebab menu can fire, mirroring the buttons the
-// detail header used to carry, plus archive/restore.
 export type TaskAction =
   | 'launch'
   | 'wedge'
@@ -11,6 +9,7 @@ export type TaskAction =
   | 'land'
   | 'unland'
   | 'copyId'
+  | 'markRead'
   | 'markUnread'
   | 'archive'
   | 'restore'

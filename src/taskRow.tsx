@@ -127,7 +127,13 @@ export const TaskRow = forwardRef<
         (task.archived ? ' archived' : '') +
         (unseen ? ' unread' : '')
       }
-      onClick={onSelect}
+      onClick={(e) => {
+        if (e.detail <= 1) onSelect()
+      }}
+      onDoubleClick={(e) => {
+        if (unseen && !(e.target as Element).closest('button, [role="menu"]'))
+          onAction('markRead')
+      }}
       onKeyDown={onKeyDown}
     >
       <div className="task-item-main">
