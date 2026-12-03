@@ -5,6 +5,12 @@ import { describeElement } from './describeElement'
 import { PREVIEW_PARAM, type EmbedMessage, type WidgetMessage } from './messages'
 import { keepOwnPresses } from './ownPresses'
 import { pickElement } from './picker'
+import {
+  clampPanelPosition,
+  computePanelPosition,
+  parsePanelPosition,
+  type PanelPosition,
+} from './position'
 import styles from './widget.css?inline'
 
 const script = document.currentScript as HTMLScriptElement
@@ -13,6 +19,7 @@ if (!embedUrl) throw new Error('lander widget: the script tag has no data-embed-
 const iconUrl = new URL('/favicon.svg', script.src)
 
 const OPEN_KEY = 'lander-widget-open'
+const POSITION_KEY = 'lander-widget-position'
 // The page's styles reach only this element, which no ordinary page rule
 // names, and the widget's styles stay in its shadow root. With the largest
 // z-index there is, only the page's top layer, such as a modal <dialog>, can
@@ -77,7 +84,8 @@ function showPreview(gallery: Gallery) {
 }
 
 function hidePreview() {
-  if (previewFrame) previewFrame.hidden = true
+  if (!previewFrame || previewFrame.hidden) return
+  previewFrame.hidden = true
   frame.focus()
 }
 
@@ -100,8 +108,74 @@ function reportView() {
   tellEmbed({ type: 'lander-widget-view', open, active })
 }
 
+let panelPosition = parsePanelPosition(sessionStorage.getItem(POSITION_KEY))
+let dragOrigin: {
+  left: number
+  top: number
+  width: number
+  height: number
+  homeBottom: number
+} | null = null
+
+function applyPosition(position: PanelPosition | null) {
+  if (!position) {
+    panel.style.position = ''
+    panel.style.left = ''
+    panel.style.right = ''
+    panel.style.top = ''
+    panel.style.bottom = ''
+    return
+  }
+  const rect = panel.getBoundingClientRect()
+  const clamped = clampPanelPosition(position, {
+    width: rect.width,
+    height: rect.height,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+  })
+  panel.style.position = 'fixed'
+  panel.style.left = clamped.x.edge === 'left' ? `${clamped.x.offset}px` : 'auto'
+  panel.style.right = clamped.x.edge === 'right' ? `${clamped.x.offset}px` : 'auto'
+  panel.style.top = clamped.y.edge === 'top' ? `${clamped.y.offset}px` : 'auto'
+  panel.style.bottom = clamped.y.edge === 'bottom' ? `${clamped.y.offset}px` : 'auto'
+}
+
+function dragPanel(dx: number, dy: number) {
+  if (panel.hidden) return
+  if (!dragOrigin) {
+    const rect = panel.getBoundingClientRect()
+    const toggleRect = toggle.getBoundingClientRect()
+    dragOrigin = {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      homeBottom: window.innerHeight - toggleRect.top + 8,
+    }
+  }
+  panelPosition = computePanelPosition({
+    left: dragOrigin.left + dx,
+    top: dragOrigin.top + dy,
+    width: dragOrigin.width,
+    height: dragOrigin.height,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    homeBottom: dragOrigin.homeBottom,
+  })
+  applyPosition(panelPosition)
+}
+
+function endPanelDrag() {
+  if (!dragOrigin) return
+  dragOrigin = null
+  if (panelPosition) sessionStorage.setItem(POSITION_KEY, JSON.stringify(panelPosition))
+  else sessionStorage.removeItem(POSITION_KEY)
+}
+
 function setOpen(open: boolean) {
+  if (!open) dragOrigin = null
   panel.hidden = !open
+  if (open) applyPosition(panelPosition)
   toggle.setAttribute('aria-expanded', String(open))
   sessionStorage.setItem(OPEN_KEY, open ? 'true' : '')
   reportView()
@@ -113,14 +187,22 @@ window.addEventListener('message', (event: MessageEvent<EmbedMessage | undefined
   if (previewFrame && event.source === previewFrame.contentWindow) {
     if (message?.type === 'lander-preview-ready') {
       previewReady = true
-      if (pendingGallery) showPreview(pendingGallery)
-      pendingGallery = null
+      if (pendingGallery) {
+        const gallery = pendingGallery
+        pendingGallery = null
+        showPreview(gallery)
+      } else if (!previewFrame.hidden) {
+        hidePreview()
+      }
     } else if (message?.type === 'lander-preview-closed') hidePreview()
     return
   }
   if (event.source !== frame.contentWindow) return
   if (message?.type === 'lander-embed-preview') showPreview(message.gallery)
   else if (message?.type === 'lander-embed-pick') void pick()
+  else if (message?.type === 'lander-embed-close') setOpen(false)
+  else if (message?.type === 'lander-embed-drag') dragPanel(message.dx, message.dy)
+  else if (message?.type === 'lander-embed-drag-end') endPanelDrag()
   else if (message?.type === 'lander-embed-ready') {
     embedReady = true
     reportView()
@@ -133,6 +215,9 @@ window.addEventListener('message', (event: MessageEvent<EmbedMessage | undefined
 window.addEventListener('focus', reportView)
 // Clicking into the frame blurs this window before focus lands in the frame.
 window.addEventListener('blur', () => setTimeout(reportView))
+window.addEventListener('resize', () => {
+  if (!panel.hidden && panelPosition) applyPosition(panelPosition)
+})
 document.addEventListener('visibilitychange', reportView)
 
 onOwnPress(toggle, 'click', () => setOpen(!!panel.hidden))
@@ -141,6 +226,16 @@ onOwnPress(toggle, 'click', () => setOpen(!!panel.hidden))
 onOwnPress(toggle, 'mousedown', (event) => event.preventDefault())
 // Clicks in the frame land in its own document and never reach this window.
 // Listening without cancelling leaves the page's own handling untouched.
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key !== 'Escape' || !previewFrame || previewFrame.hidden) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    hidePreview()
+  },
+  { capture: true },
+)
 window.addEventListener(
   'pointerdown',
   (event) => {

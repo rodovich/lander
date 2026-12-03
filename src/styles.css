@@ -1441,6 +1441,7 @@ body.embed-preview-page {
   border-radius: 4px;
   background: none;
   color: var(--muted);
+  text-decoration: none;
   cursor: pointer;
   opacity: 0.6;
 }
@@ -1515,35 +1516,30 @@ body.embed-preview-page {
 
 .embed-header {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 12px 28px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-tinted);
 }
 
-.embed-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: inherit;
-  text-decoration: none;
+.embed-header.draggable {
+  cursor: grab;
+  user-select: none;
 }
 
-.embed-title-text {
+.embed-header.dragging {
+  cursor: grabbing;
+}
+
+.embed-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.embed-title-icon {
-  flex: none;
-  color: var(--muted);
-}
-
-.embed-title:hover .embed-title-icon {
-  color: inherit;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 /* The list layout stacks the time under the status with a small offset; in

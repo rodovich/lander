@@ -220,11 +220,47 @@ describe('the widget in an app’s page', () => {
 
   it('closes when the page is clicked outside it, and the page still gets the click', async () => {
     const page = await openWidget()
-    await embeddedTitle(page).click()
+    await embedded(page).getByText('The banner overlaps the toolbar.').click()
     expect(await toggle(page).getAttribute('aria-expanded')).toBe('true')
     await page.mouse.click(1000, 100)
     await frame(page).waitFor({ state: 'hidden' })
     expect(await page.evaluate(() => (window as { appClicks?: number }).appClicks)).toBe(1)
+  })
+
+  it('hides when the header is clicked', async () => {
+    const page = await openWidget()
+    await embeddedTitle(page).click()
+    await frame(page).waitFor({ state: 'hidden' })
+    expect(await toggle(page).getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('drags by the header, snaps to edges, and keeps its position across reload', async () => {
+    const page = await openWidget()
+    const panel = page.locator('lander-widget .panel')
+    const header = embedded(page).locator('.embed-header')
+    const headerBox = (await header.boundingBox())!
+    const startX = headerBox.x + 40
+    const startY = headerBox.y + headerBox.height / 2
+
+    await page.mouse.move(startX, startY)
+    await page.mouse.down()
+    await page.mouse.move(1200, 30, { steps: 6 })
+    await page.mouse.up()
+
+    const viewport = page.viewportSize()!
+    const panelTopRight = async () => {
+      const box = (await panel.boundingBox())!
+      return { top: Math.round(box.y), right: Math.round(viewport.width - (box.x + box.width)) }
+    }
+    await expect.poll(panelTopRight).toEqual({ top: 16, right: 16 })
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem('lander-widget-position')))
+      .not.toBeNull()
+    expect(await toggle(page).getAttribute('aria-expanded')).toBe('true')
+
+    await page.reload()
+    await embeddedTitle(page).waitFor()
+    expect(await panelTopRight()).toEqual({ top: 16, right: 16 })
   })
 
   it('previews an attachment over the whole page, and closes the preview with Escape', async () => {
@@ -237,6 +273,32 @@ describe('the widget in an app’s page', () => {
     await page.keyboard.press('Escape')
     await preview.waitFor({ state: 'hidden' })
     expect(await toggle(page).getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('hides the preview if its frame reloads while open', async () => {
+    task = ATTACHMENT_TASK
+    const page = await openWidget()
+    await embedded(page).getByRole('button', { name: /notes\.txt/ }).click()
+    const preview = page.locator('lander-widget iframe.preview')
+    const previewContent = page.frameLocator('lander-widget iframe.preview')
+    await previewContent.getByText('The attached notes').waitFor()
+    await previewContent.locator('html').evaluate(() => window.location.reload())
+    await preview.waitFor({ state: 'hidden' })
+  })
+
+  it('closes the preview on Escape even when focus is on the host page', async () => {
+    task = ATTACHMENT_TASK
+    const page = await openWidget('/form')
+    await embedded(page).getByRole('button', { name: /notes\.txt/ }).click()
+    const preview = page.locator('lander-widget iframe.preview')
+    await page.frameLocator('lander-widget iframe.preview').getByText('The attached notes').waitFor()
+    await page.evaluate(() => {
+      ;(window as { pageEvents?: string[] }).pageEvents = []
+      window.focus()
+    })
+    await page.keyboard.press('Escape')
+    await preview.waitFor({ state: 'hidden' })
+    expect(await page.evaluate(() => (window as { pageEvents?: string[] }).pageEvents)).toEqual([])
   })
 
   it('copies an SVG attachment as a PNG image', async () => {

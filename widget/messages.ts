@@ -19,3 +19,6 @@ export type EmbedMessage =
   | { type: 'lander-preview-ready' }
   | { type: 'lander-preview-closed' }
   | { type: 'lander-embed-pick' }
+  | { type: 'lander-embed-close' }
+  | { type: 'lander-embed-drag'; dx: number; dy: number }
+  | { type: 'lander-embed-drag-end' }

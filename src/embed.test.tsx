@@ -28,9 +28,12 @@ describe('EmbedPane', () => {
     expect(pane).not.toContain('Loading…')
   })
 
-  it('shows the conversation under a link to the task in full lander', () => {
+  it('shows the plain title beside a separate link to the task in full lander', () => {
     const pane = html({ task, error: null })
-    expect(pane).toContain('href="/proj/t1"')
+    const [link] = pane.match(/<a\b[^>]*>[\s\S]*?<\/a>/) ?? []
+    expect(link).toContain('href="/proj/t1"')
+    expect(link).toContain('aria-label="Open in lander"')
+    expect(link).not.toContain('Fix the banner')
     expect(pane).toContain('Fix the banner')
     expect(pane).toContain('the conversation')
   })

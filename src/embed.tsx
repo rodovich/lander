@@ -24,13 +24,13 @@ import { useTimelineDisclosure } from './useTimelineDisclosure'
 import type { EmbedMessage, WidgetMessage } from '../widget/messages'
 
 const COMPOSER_HEIGHT = 135
+const DRAG_THRESHOLD = 5
 const NO_LINKS: TaskLink[] = []
 const noop = () => {}
 
 function OpenInNewIcon() {
   return (
     <svg
-      className="embed-title-icon"
       width="14"
       height="14"
       viewBox="0 0 16 16"
@@ -50,22 +50,83 @@ function OpenInNewIcon() {
 export function EmbedPane({
   task,
   error,
+  onClose,
+  onDrag,
+  onDragEnd,
   children,
 }: {
   task: TaskWithProject | null
   error: string | null
+  onClose?: () => void
+  onDrag?: (dx: number, dy: number) => void
+  onDragEnd?: () => void
   children?: ReactNode
 }) {
+  const interactive = !!(onClose || onDrag)
+
+  function onHeaderPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return
+    if ((e.target as Element).closest('a, button')) return
+    e.preventDefault()
+    const el = e.currentTarget
+    const pointerId = e.pointerId
+    el.setPointerCapture(pointerId)
+    const startX = e.screenX
+    const startY = e.screenY
+    let dragging = false
+
+    function cleanup() {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      el.classList.remove('dragging')
+      if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId)
+    }
+
+    function onMove(ev: PointerEvent) {
+      if (ev.pointerId !== pointerId) return
+      const dx = ev.screenX - startX
+      const dy = ev.screenY - startY
+      if (!dragging) {
+        if (Math.hypot(dx, dy) <= DRAG_THRESHOLD) return
+        dragging = true
+        el.classList.add('dragging')
+      }
+      onDrag?.(dx, dy)
+    }
+
+    function onUp(ev: PointerEvent) {
+      if (ev.pointerId !== pointerId) return
+      cleanup()
+      if (dragging) onDragEnd?.()
+      else onClose?.()
+    }
+
+    function onCancel(ev: PointerEvent) {
+      if (ev.pointerId !== pointerId) return
+      cleanup()
+      if (dragging) onDragEnd?.()
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+  }
+
   return (
     <div className="detail embed">
       {task && (
-        <div className="embed-header">
+        <div
+          className={interactive ? 'embed-header draggable' : 'embed-header'}
+          onPointerDown={interactive ? onHeaderPointerDown : undefined}
+        >
+          <span className="embed-title">{task.title}</span>
           <a
-            className="embed-title"
+            className="icon-button"
             href={taskHref(task.projectSlug, task.id)}
             title="Open in lander"
+            aria-label="Open in lander"
           >
-            <span className="embed-title-text">{task.title}</span>
             <OpenInNewIcon />
           </a>
         </div>
@@ -175,6 +236,9 @@ function PickElementIcon() {
 
 const openGalleryInWidget = (gallery: Gallery) =>
   tellWidget({ type: 'lander-embed-preview', gallery })
+const closeWidget = () => tellWidget({ type: 'lander-embed-close' })
+const dragWidget = (dx: number, dy: number) => tellWidget({ type: 'lander-embed-drag', dx, dy })
+const endWidgetDrag = () => tellWidget({ type: 'lander-embed-drag-end' })
 
 // The page the widget's preview frame holds: an attachment preview over the
 // whole of the app's page, opened from the panel's conversation.
@@ -260,25 +324,35 @@ export function EmbedTask({ taskRef }: { taskRef: TaskRef }) {
   )
 
   return (
-    <EmbedPane task={task} error={error ?? pollError}>
+    <EmbedPane
+      task={task}
+      error={error ?? pollError}
+      onClose={framed ? closeWidget : undefined}
+      onDrag={framed ? dragWidget : undefined}
+      onDragEnd={framed ? endWidgetDrag : undefined}
+    >
       {task && (
-        <ErrorBoundary label="this task">
-          <OpenGalleryContext.Provider value={framed ? openGalleryInWidget : null}>
-          {/* Rendered only while the panel is open, so each opening lays it out
-              and scrolls to the first unread entry, as opening a task does. */}
-          {(!framed || widget.open) && <Conversation
-            task={task}
-            grants={NO_GRANTS}
-            disclosure={disclosure}
-            reveal={null}
-            answering={answeringBy[taskKeyOf(task)] ?? false}
-            onReadUpTo={setReadUpTo}
-            allowTool={allowTool}
-            answerAsk={answerAsk}
-            onTaskAction={runTaskAction}
-            onRetry={tryAgain}
-          />}
-          </OpenGalleryContext.Provider>
+        <>
+          <ErrorBoundary label="this task">
+            <OpenGalleryContext.Provider value={framed ? openGalleryInWidget : null}>
+              {/* Rendered only while the panel is open, so each opening lays it out
+                  and scrolls to the first unread entry, as opening a task does. */}
+              {(!framed || widget.open) && (
+                <Conversation
+                  task={task}
+                  grants={NO_GRANTS}
+                  disclosure={disclosure}
+                  reveal={null}
+                  answering={answeringBy[taskKeyOf(task)] ?? false}
+                  onReadUpTo={setReadUpTo}
+                  allowTool={allowTool}
+                  answerAsk={answerAsk}
+                  onTaskAction={runTaskAction}
+                  onRetry={tryAgain}
+                />
+              )}
+            </OpenGalleryContext.Provider>
+          </ErrorBoundary>
           <ResizeHandle
             height={composerHeight}
             setHeight={setComposerHeight}
@@ -287,16 +361,18 @@ export function EmbedTask({ taskRef }: { taskRef: TaskRef }) {
             label="Resize reply area"
           />
           {draft && (
-            <Composer
-              task={task}
-              height={composerHeight}
-              draft={draft}
-              showUsage={false}
-              actions={pickButton}
-              attachRef={attachRef}
-            />
+            <ErrorBoundary label="the reply box">
+              <Composer
+                task={task}
+                height={composerHeight}
+                draft={draft}
+                showUsage={false}
+                actions={pickButton}
+                attachRef={attachRef}
+              />
+            </ErrorBoundary>
           )}
-        </ErrorBoundary>
+        </>
       )}
     </EmbedPane>
   )
