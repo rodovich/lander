@@ -254,6 +254,31 @@ describe('claude thread identity', () => {
     const waits = (events: HostEvent[]) =>
       events.flatMap((e) => (e.kind === 'waiting' ? [e.until] : []))
 
+    it.each([
+      ['10m after the last turn (subagent "RSpec fixes"); stopping them.', true],
+      ['after 600s; terminating.', true],
+      ['after the reply; waiting for them.', false],
+    ])('reports only a shutdown warning: %s', async (ending, stopped) => {
+      const g: Golden = {
+        name: 'background work after a successful reply',
+        chunks: [[lines.init, lines.result]],
+        stderrChunks: [
+          `Background tasks still running ${ending} Set CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 to wait indefinitely.\n`,
+        ],
+        start: {},
+      }
+      const flow = await driveFlow(g, claudeFlow())
+      const task = applyEvents(goldenInput(g).start, flow.events)
+      expect(task.rides).toEqual([expect.objectContaining({ outcome: 'done' })])
+      expect(task.items).toEqual([
+        expect.objectContaining({ kind: 'message', text: 'ok' }),
+        ...(stopped ? [expect.objectContaining({
+          kind: 'notice',
+          text: 'Claude Code stopped unfinished background work after reaching its wait limit.',
+        })] : []),
+      ])
+    })
+
     it('reports the latest deadline while waiting, and clears it once the work ends', async () => {
       const g: Golden = {
         name: 'background command outlives the result',

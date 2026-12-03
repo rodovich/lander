@@ -343,10 +343,7 @@ export function backgroundLimitMs(tool: string, input: unknown): number | undefi
   return undefined
 }
 
-// Folds a run's reduced lines into the latest time the CLI will stop the
-// background work it waits on after the agent's turn ends: null while a turn is
-// under way or nothing with a limit is still running. A background subagent has
-// no limit, and the CLI holds back the turn's result until it finishes.
+// Claude's headless wait ceiling can also stop background work after the main turn ends.
 export function backgroundWait(): (
   r: ReturnType<typeof reduceStreamLine>,
   nowMs: number,

@@ -82,6 +82,7 @@ export async function driveLive(
     prior?: LiveTurn['task']
     // Task-scope grants, as the server sends them from the task's allow list.
     allow?: string[]
+    env?: Record<string, string>
   },
 ): Promise<LiveTurn> {
   const prior = opts.prior
@@ -95,7 +96,7 @@ export async function driveLive(
     task: {
       ...(opts.allow ? { allow: opts.allow } : {}),
     },
-    env: INERT_ENV,
+    env: { ...opts.env, ...INERT_ENV },
     idleTimeoutMs: 600_000,
     ...(prior?.sessionId ? { sessionId: prior.sessionId } : {}),
     ...(prior?.turnContext ? { turnContext: prior.turnContext } : {}),

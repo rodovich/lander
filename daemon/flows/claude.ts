@@ -73,6 +73,9 @@ const LONG_COMMAND_TIPS = [
   "- In a subagent, run long commands in the foreground instead, in pieces that each finish within the 10-minute Bash timeout. Ending its turn ends a subagent: nothing wakes it when a background command finishes, and the command is killed when the task's turn ends.",
 ].join('\n')
 
+const BACKGROUND_WAIT_LIMIT_WARNING =
+  /^Background tasks still running [^\r\n]+; (?:stopping them|terminating)\. Set CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 to wait indefinitely\.$/m
+
 export type ClaudeFlowDeps = {
   landerBin: string
   taskPromptTemplate: string
@@ -313,6 +316,9 @@ export function makeFlow({
 
       const exitCode = await child.exit
       await collectStderr
+      if (exitCode === 0 && BACKGROUND_WAIT_LIMIT_WARNING.test(stderrText)) {
+        ctx.emit.notice('Claude Code stopped unfinished background work after reaching its wait limit.')
+      }
       return {
         exitCode,
         // The API error leads: the retry ask quotes the first line, and the
