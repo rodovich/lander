@@ -162,6 +162,7 @@ export const DetailHeader = memo(function DetailHeader({
               href={taskHref(parent.projectSlug, parent.id)}
               title={parent.title}
               status={parent.status}
+              activityAt={parent.updatedAt ?? parent.createdAt}
             />
           </span>
         )}

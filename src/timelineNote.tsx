@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Collapsible, CollapsibleRow } from './collapsible'
-import { formatTimestamp } from './format'
+import { formatTaskLinkTooltip, formatTimestamp } from './format'
 import { TASK_ID, type TaskLinkResolver } from './markdown'
 
 // The statuses that have a tint of their own. Anything else — a status this
@@ -25,18 +25,18 @@ export function TaskChip({
   href,
   title,
   status,
-  createdAt,
+  activityAt,
 }: {
   href: string
   title: ReactNode
   status?: string
-  createdAt?: string
+  activityAt?: string
 }) {
   return (
     <a
       className={`timeline-note-link${statusClass(status)}`}
       href={href}
-      title={createdAt ? formatTimestamp(createdAt) : undefined}
+      title={formatTaskLinkTooltip(href, activityAt)}
     >
       {title}
     </a>

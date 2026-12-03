@@ -14,7 +14,7 @@ import type { Root, RootContent } from 'mdast'
 import type { Element, ElementContent, Root as HastRoot, Text as HastText } from 'hast'
 import { unblockquote } from '../shared/conversationText'
 import { CopyButton } from './copyButton'
-import { formatTimestamp } from './format'
+import { formatTaskLinkTooltip } from './format'
 import { timed } from './perf'
 import { remarkMath } from './remarkMath'
 
@@ -30,7 +30,7 @@ import { remarkMath } from './remarkMath'
 export type TaskLinkResolver = (
   id: string,
   projectSlug?: string,
-) => { href: string; title: string; status: string; createdAt?: string } | undefined
+) => { href: string; title: string; status: string; activityAt?: string } | undefined
 
 // Only allow link schemes that can't execute script.
 export function safeHref(url: string): string | undefined {
@@ -78,7 +78,7 @@ function remarkTaskMentions({ linkTask }: { linkTask?: TaskLinkResolver }) {
             data: {
               hProperties: {
                 className: [TASK_MENTION_CLASS, link.status],
-                title: link.createdAt ? formatTimestamp(link.createdAt) : undefined,
+                title: formatTaskLinkTooltip(link.href, link.activityAt),
               },
             },
             children: [{ type: 'text', value: link.title }],

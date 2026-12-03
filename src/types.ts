@@ -397,6 +397,7 @@ export type TaskLink = {
   status: string
   archived: boolean
   createdAt?: string
+  updatedAt?: string
 }
 
 export type Project = {

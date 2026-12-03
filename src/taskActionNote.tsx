@@ -18,7 +18,7 @@ function RefLink({ task }: { task: TaskActionRef }) {
       href={taskHref(task.projectSlug, task.id)}
       title={current?.title || task.title || task.id}
       status={current?.status}
-      createdAt={current?.createdAt}
+      activityAt={current?.activityAt}
     />
   )
 }

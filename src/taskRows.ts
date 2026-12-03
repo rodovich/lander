@@ -1,4 +1,4 @@
-import { dateCategory } from './format'
+import { dateCategory, localDayStart } from './format'
 import { isUnread } from './readMarker'
 import { taskKey, taskKeyOf } from './taskRef'
 import type { TaskMatches } from '../shared/conversationSearch'
@@ -179,11 +179,7 @@ export function buildTaskRows(
   // already closed and emit a second subheader carrying the same row key.
   const orderedTasks = [...matchedTasks].sort(compareTasks)
 
-  const todayStart = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  ).getTime()
+  const todayStart = localDayStart(now)
   const weekStart = (() => {
     const s = new Date(todayStart)
     s.setDate(s.getDate() - s.getDay())

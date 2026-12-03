@@ -60,7 +60,7 @@ export function LifecycleNote({
           href={taskHref(slug, t.id)}
           title={t.title}
           status={current?.status}
-          createdAt={current?.createdAt}
+          activityAt={current?.activityAt}
         />
       )
     }

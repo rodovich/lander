@@ -38,7 +38,7 @@ describe('LifecycleNote', () => {
         id === '0crPAGEfml' ? { href: '/proj/0crPAGEfml', title: 'Parent', status: 'landed' } : undefined,
     )
     expect(html).toContain(
-      ': This task can&#x27;t take a turn: task <a class="timeline-note-link landed" href="/proj/0crPAGEfml">Parent</a>, which manages it, has landed.',
+      ': This task can&#x27;t take a turn: task <a class="timeline-note-link landed" href="/proj/0crPAGEfml" title="0crPAGEfml">Parent</a>, which manages it, has landed.',
     )
   })
 

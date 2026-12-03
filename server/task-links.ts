@@ -12,6 +12,7 @@ export type TaskLink = {
   status: string
   archived: boolean
   createdAt?: string
+  updatedAt?: string
 }
 
 type LinkTask = {
@@ -21,6 +22,7 @@ type LinkTask = {
   rides?: Ride[]
   runId?: unknown
   createdAt?: unknown
+  updatedAt?: unknown
 }
 type Overlay = { link: TaskLink; clearBothPools: boolean }
 type Pools = Map<boolean, TaskLink>
@@ -35,10 +37,11 @@ function sameLink(a: TaskLink | undefined, b: TaskLink): boolean {
     a.title === b.title &&
     a.status === b.status &&
     a.createdAt === b.createdAt &&
+    a.updatedAt === b.updatedAt &&
     a.archived === b.archived
 }
 
-function linkFields(task: LinkTask, id: string): Pick<TaskLink, 'title' | 'status' | 'createdAt'> {
+function linkFields(task: LinkTask, id: string): Pick<TaskLink, 'title' | 'status' | 'createdAt' | 'updatedAt'> {
   if (!TASK_ID.test(id)) throw new Error(`invalid task filename id: ${id}`)
   if (task.id !== undefined && task.id !== id)
     throw new Error(`task id does not match filename: ${String(task.id)} != ${id}`)
@@ -49,6 +52,7 @@ function linkFields(task: LinkTask, id: string): Pick<TaskLink, 'title' | 'statu
     title: task.title,
     status,
     ...(typeof task.createdAt === 'string' ? { createdAt: task.createdAt } : {}),
+    ...(typeof task.updatedAt === 'string' ? { updatedAt: task.updatedAt } : {}),
   }
 }
 

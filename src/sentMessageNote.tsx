@@ -31,7 +31,7 @@ export function SentMessageNote({
         href={taskHref(slug, sender)}
         title={current?.title || sender}
         status={current?.status}
-        createdAt={current?.createdAt}
+        activityAt={current?.activityAt}
       />
     </MessageNote>
   )

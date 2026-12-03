@@ -38,6 +38,7 @@ describe('TaskLinkIndex', () => {
     await write(project.dataDir, 'active', {
       title: 'Active',
       createdAt: '2026-10-28T15:00:00.000Z',
+      updatedAt: '2026-10-29T15:00:00.000Z',
       status: 'riding',
       rides: [],
     })
@@ -54,6 +55,7 @@ describe('TaskLinkIndex', () => {
         projectSlug: 'one',
         title: 'Active',
         createdAt: '2026-10-28T15:00:00.000Z',
+        updatedAt: '2026-10-29T15:00:00.000Z',
         status: 'paced',
         archived: false,
       },
@@ -92,16 +94,25 @@ describe('TaskLinkIndex', () => {
       rides: [],
     })
     expect((await index.snapshot()).etag).toBe(second.etag)
-    index.observeWrite(path.join(project.dataDir, 'task.json'), {
+    const withCreationTime = {
       id: 'task',
       title: 'Second',
       status: 'riding',
       rides: [],
       createdAt: '2026-10-28T15:00:00.000Z',
-    })
+    }
+    const file = path.join(project.dataDir, 'task.json')
+    index.observeWrite(file, withCreationTime)
     const dated = await index.snapshot()
     expect(dated.links[0].createdAt).toBe('2026-10-28T15:00:00.000Z')
     expect(dated.etag).not.toBe(second.etag)
+    index.observeWrite(file, {
+      ...withCreationTime,
+      updatedAt: '2026-10-29T15:00:00.000Z',
+    })
+    const updated = await index.snapshot()
+    expect(updated.links[0].updatedAt).toBe('2026-10-29T15:00:00.000Z')
+    expect(updated.etag).not.toBe(dated.etag)
   })
 
   it('does not return to task files after the index is warm', async () => {

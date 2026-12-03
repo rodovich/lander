@@ -1,3 +1,4 @@
+import { taskRefFromPath } from './taskRef'
 import type { DateCategory, TaskView, TimeFilter } from './types'
 
 export function formatBytes(n: number): string {
@@ -12,9 +13,13 @@ export function formatTimestamp(iso: string): string {
   return d.toLocaleString()
 }
 
+export function localDayStart(now = new Date()): number {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+}
+
 // The task list shows the full date+time for older rows but, for tasks updated
 // today, just the time — the "Today" date header already supplies the day.
-export function formatTaskTime(iso: string, todayStart: number): string {
+export function formatTaskTime(iso: string, todayStart: number, separator = ' • '): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   const time = { hour: 'numeric', minute: '2-digit' } as const
@@ -24,7 +29,13 @@ export function formatTaskTime(iso: string, todayStart: number): string {
     month: 'numeric',
     day: 'numeric',
   })
-  return `${date} • ${d.toLocaleTimeString([], time)}`
+  return `${date}${separator}${d.toLocaleTimeString([], time)}`
+}
+
+export function formatTaskLinkTooltip(href: string, activityAt?: string): string | undefined {
+  const ref = taskRefFromPath(href)
+  if (!ref) return undefined
+  return activityAt ? `${ref.id} • ${formatTaskTime(activityAt, localDayStart(), ', ')}` : ref.id
 }
 
 // Bucket a timestamp into the list's date sections: today (>= local midnight),

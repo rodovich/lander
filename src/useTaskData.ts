@@ -8,6 +8,7 @@ import {
   type TaskSearchResult,
 } from './api'
 import { useDebounced, useSessionState } from './hooks'
+import { localDayStart } from './format'
 import type { TaskLinkResolver } from './markdown'
 import { startPoll, type Poll } from './poll'
 import { MonotonicRequestGate } from './requestOrder'
@@ -314,20 +315,13 @@ export function useTaskData(
     }
   }, [])
 
-  // A content-stable index for mention resolution. The feed gets a fresh array
-  // only after a changed ETag, and each open message
-  // calls the resolver once per id-shaped token (thousands, on a pasted log). So
-  // we depend on a *signature* of only the fields resolution reads (id, slug,
-  // title, status, creation time) rather than the array reference:
-  // `linkIndex` — and therefore
-  // `resolveTaskLink`'s identity and the memoized messages that use it — changes
-  // only when a mention could actually resolve differently, not on every poll.
-  // The precomputed lowercased ids and link objects also keep each resolver call
-  // cheap.
+  // Keep the resolver stable across polls so unchanged messages can skip parsing.
+  // A new local day changes whether the tooltip includes the date.
+  const todayStart = localDayStart()
   const linkSig = taskLinks
     .map(
       (t) =>
-        `${t.id}\t${t.projectSlug}\t${t.title}\t${t.status}\t${t.createdAt}`,
+        `${t.id}\t${t.projectSlug}\t${t.title}\t${t.status}\t${t.updatedAt ?? t.createdAt}`,
     )
     .join('\n')
   const linkIndex = useMemo(
@@ -340,11 +334,11 @@ export function useTaskData(
           href: taskHref(t.projectSlug, t.id),
           title: t.title,
           status: t.status,
-          createdAt: t.createdAt,
+          activityAt: t.updatedAt ?? t.createdAt,
         },
       })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [linkSig],
+    [linkSig, todayStart],
   )
 
   // Resolve a bare task id found in a message to an internal link to that task,
