@@ -86,6 +86,7 @@ function showPreview(gallery: Gallery) {
 function hidePreview() {
   if (!previewFrame || previewFrame.hidden) return
   previewFrame.hidden = true
+  if (previewReady) tellEmbed({ type: 'lander-widget-preview', gallery: null }, previewFrame)
   frame.focus()
 }
 
@@ -191,9 +192,7 @@ window.addEventListener('message', (event: MessageEvent<EmbedMessage | undefined
         const gallery = pendingGallery
         pendingGallery = null
         showPreview(gallery)
-      } else if (!previewFrame.hidden) {
-        hidePreview()
-      }
+      } else hidePreview()
     } else if (message?.type === 'lander-preview-closed') hidePreview()
     return
   }
@@ -227,19 +226,19 @@ onOwnPress(toggle, 'mousedown', (event) => event.preventDefault())
 // Clicks in the frame land in its own document and never reach this window.
 // Listening without cancelling leaves the page's own handling untouched.
 window.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (!panel.hidden && !event.composedPath().includes(host)) setOpen(false)
+  },
+  { capture: true },
+)
+window.addEventListener(
   'keydown',
   (event) => {
     if (event.key !== 'Escape' || !previewFrame || previewFrame.hidden) return
     event.preventDefault()
     event.stopImmediatePropagation()
     hidePreview()
-  },
-  { capture: true },
-)
-window.addEventListener(
-  'pointerdown',
-  (event) => {
-    if (!panel.hidden && !event.composedPath().includes(host)) setOpen(false)
   },
   { capture: true },
 )

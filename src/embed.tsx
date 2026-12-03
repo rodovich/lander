@@ -168,11 +168,11 @@ function useEmbeddedTask(taskRef: TaskRef, onPollError: (message: string | null)
 
 // The widget's panel holds this page in a frame of another origin, and the
 // two talk only through these messages.
-const isFramed = () => window.parent !== window
+export const isFramed = () => window.parent !== window
 
 // Sent to any origin, since the frame doesn't know the page's, and only a page
 // lander lets frame the task can receive it.
-const tellWidget = (message: EmbedMessage) => window.parent.postMessage(message, '*')
+export const tellWidget = (message: EmbedMessage) => window.parent.postMessage(message, '*')
 
 function useWidgetMessage<T extends WidgetMessage['type']>(
   type: T,
@@ -248,8 +248,13 @@ export function EmbedPreview({ projectSlug }: { projectSlug: string }) {
     (file: Attachment) => loadAttachment(projectSlug, file.id),
     [projectSlug],
   )
+  const announced = useRef(false)
   useWidgetMessage('lander-widget-preview', (message) => setGallery(message.gallery))
-  useEffect(() => tellWidget({ type: 'lander-preview-ready' }), [])
+  useEffect(() => {
+    if (announced.current) return
+    announced.current = true
+    tellWidget({ type: 'lander-preview-ready' })
+  }, [])
   const close = useCallback(() => {
     setGallery(null)
     tellWidget({ type: 'lander-preview-closed' })

@@ -8,7 +8,7 @@ export const PREVIEW_PARAM = 'preview'
 
 export type WidgetMessage =
   | { type: 'lander-widget-view'; open: boolean; active: boolean }
-  | { type: 'lander-widget-preview'; gallery: Gallery }
+  | { type: 'lander-widget-preview'; gallery: Gallery | null }
   | { type: 'lander-widget-picked'; reference: string }
 
 export type EmbedMessage =

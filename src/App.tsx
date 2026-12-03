@@ -278,18 +278,20 @@ export function App() {
 
   return (
     <>
-      <Navbar
-        projects={projects}
-        project={project}
-        setProject={setProject}
-        panel={panel}
-        onTogglePanel={togglePanel}
-        // One slot for both errors. An action's failure wins it while it is
-        // up: the user is standing in front of it, and the poll's is the
-        // ambient one.
-        error={error ?? pollError}
-        telemetry={telemetry}
-      />
+      <ErrorBoundary label="the navigation bar">
+        <Navbar
+          projects={projects}
+          project={project}
+          setProject={setProject}
+          panel={panel}
+          onTogglePanel={togglePanel}
+          // One slot for both errors. An action's failure wins it while it is
+          // up: the user is standing in front of it, and the poll's is the
+          // ambient one.
+          error={error ?? pollError}
+          telemetry={telemetry}
+        />
+      </ErrorBoundary>
       <div className="layout">
         <div className="sidebar">
           <ErrorBoundary label="the task list">

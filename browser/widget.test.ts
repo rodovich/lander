@@ -188,12 +188,22 @@ describe('the widget in an app’s page', () => {
   const toggle = (page: Page) => page.getByRole('button', { name: 'lander' })
   const frame = (page: Page) => page.locator('lander-widget iframe')
   const embedded = (page: Page) => page.frameLocator('lander-widget iframe')
+  const previewFrame = (page: Page) => page.locator('lander-widget iframe.preview')
+  const previewContent = (page: Page) => page.frameLocator('lander-widget iframe.preview')
   const embeddedTitle = (page: Page) => embedded(page).getByText('Fix the banner')
 
   async function openWidget(path?: string): Promise<Page> {
     const page = await openApp(undefined, path)
     await toggle(page).click()
     await embeddedTitle(page).waitFor()
+    return page
+  }
+
+  async function openPreview(path?: string): Promise<Page> {
+    task = ATTACHMENT_TASK
+    const page = await openWidget(path)
+    await embedded(page).getByRole('button', { name: /notes\.txt/ }).click()
+    await previewContent(page).getByText('The attached notes').waitFor()
     return page
   }
 
@@ -264,40 +274,32 @@ describe('the widget in an app’s page', () => {
   })
 
   it('previews an attachment over the whole page, and closes the preview with Escape', async () => {
-    task = ATTACHMENT_TASK
-    const page = await openWidget()
-    await embedded(page).getByRole('button', { name: /notes\.txt/ }).click()
-    const preview = page.locator('lander-widget iframe.preview')
-    await page.frameLocator('lander-widget iframe.preview').getByText('The attached notes').waitFor()
-    expect(await preview.boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize() })
+    const page = await openPreview()
+    expect(await previewFrame(page).boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize() })
     await page.keyboard.press('Escape')
-    await preview.waitFor({ state: 'hidden' })
+    await previewFrame(page).waitFor({ state: 'hidden' })
     expect(await toggle(page).getAttribute('aria-expanded')).toBe('true')
   })
 
   it('hides the preview if its frame reloads while open', async () => {
-    task = ATTACHMENT_TASK
-    const page = await openWidget()
-    await embedded(page).getByRole('button', { name: /notes\.txt/ }).click()
-    const preview = page.locator('lander-widget iframe.preview')
-    const previewContent = page.frameLocator('lander-widget iframe.preview')
-    await previewContent.getByText('The attached notes').waitFor()
-    await previewContent.locator('html').evaluate(() => window.location.reload())
-    await preview.waitFor({ state: 'hidden' })
+    const page = await openPreview()
+    await previewContent(page)
+      .locator('html')
+      .evaluate(() => {
+        setTimeout(() => window.location.reload(), 0)
+      })
+    await previewFrame(page).waitFor({ state: 'hidden' })
   })
 
   it('closes the preview on Escape even when focus is on the host page', async () => {
-    task = ATTACHMENT_TASK
-    const page = await openWidget('/form')
-    await embedded(page).getByRole('button', { name: /notes\.txt/ }).click()
-    const preview = page.locator('lander-widget iframe.preview')
-    await page.frameLocator('lander-widget iframe.preview').getByText('The attached notes').waitFor()
-    await page.evaluate(() => {
-      ;(window as { pageEvents?: string[] }).pageEvents = []
-      window.focus()
-    })
+    const page = await openPreview('/form')
+    await page.getByLabel('Name').focus()
+    expect(await page.evaluate(() => (document.activeElement as HTMLInputElement)?.name)).toBe(
+      'name',
+    )
+    await page.evaluate(() => ((window as { pageEvents?: string[] }).pageEvents = []))
     await page.keyboard.press('Escape')
-    await preview.waitFor({ state: 'hidden' })
+    await previewFrame(page).waitFor({ state: 'hidden' })
     expect(await page.evaluate(() => (window as { pageEvents?: string[] }).pageEvents)).toEqual([])
   })
 
@@ -314,9 +316,8 @@ describe('the widget in an app’s page', () => {
     const page = await openWidget()
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     await embedded(page).getByRole('button', { name: /diagram\.svg/ }).click()
-    const preview = page.frameLocator('lander-widget iframe.preview')
-    await preview.getByRole('button', { name: 'Copy' }).click()
-    await preview.getByRole('button', { name: 'Copied ✓' }).waitFor()
+    await previewContent(page).getByRole('button', { name: 'Copy' }).click()
+    await previewContent(page).getByRole('button', { name: 'Copied ✓' }).waitFor()
     const copied = await page.evaluate(async () => {
       const [item] = await navigator.clipboard.read()
       const bitmap = await createImageBitmap(await item.getType('image/png'))
