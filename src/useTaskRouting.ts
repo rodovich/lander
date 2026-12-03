@@ -3,6 +3,36 @@ import type { Dispatch, SetStateAction } from 'react'
 import { taskHref, taskKey, taskKeyOf, taskRefFromPath, type TaskRef } from './taskRef'
 import type { TaskLink, TaskView, TaskWithProject } from './types'
 
+// Derive the open task key and whether a fallback selection should be pinned
+// into state. Pinning once the scope has loaded keeps later list reorders
+// (such as another task relaunching to the top) from switching the open task.
+export function resolveTaskSelection({
+  selectedTaskKey,
+  pendingRouteKey,
+  loading,
+  tasks,
+  orderedTasks,
+}: {
+  selectedTaskKey: string | null
+  pendingRouteKey: string | null
+  loading: boolean
+  tasks: readonly TaskRef[]
+  orderedTasks: readonly TaskRef[]
+}): { selected: string | null; pin: string | null } {
+  const selected =
+    selectedTaskKey &&
+    (pendingRouteKey || tasks.some((t) => taskKeyOf(t) === selectedTaskKey))
+      ? selectedTaskKey
+      : orderedTasks[0]
+        ? taskKeyOf(orderedTasks[0])
+        : null
+  const pin =
+    !loading && !pendingRouteKey && selected && selected !== selectedTaskKey
+      ? selected
+      : null
+  return { selected, pin }
+}
+
 // Which task is open, and the URL that says so. The address is /<project>/<id>:
 // a pick pushes it, back/forward follows it, a click on any task link routes
 // in-process instead of reloading, and the effective selection is mirrored back
@@ -39,8 +69,6 @@ export function useTaskRouting({
   onNavigate: () => void
 }) {
   const initialKey = initialRef ? taskKey(initialRef.projectSlug, initialRef.id) : null
-  // The user's explicit task pick. The effective selection (`selected`, below)
-  // falls back to the first visible task when this one is filtered away.
   const [selectedTaskKey, setSelectedTaskKey] = useState<string | null>(initialKey)
   const [pendingRouteKey, setPendingRouteKey] = useState<string | null>(initialKey)
 
@@ -49,16 +77,18 @@ export function useTaskRouting({
     [taskLinks],
   )
 
-  // The effective selection: the user's pick if it's still visible, otherwise
-  // the first task in the list (e.g. after filtering hides the prior pick).
-  const selected =
-    selectedTaskKey &&
-    (pendingRouteKey || tasks.some((t) => taskKeyOf(t) === selectedTaskKey))
-      ? selectedTaskKey
-      : orderedTasks[0]
-        ? taskKeyOf(orderedTasks[0])
-        : null
+  const { selected, pin } = resolveTaskSelection({
+    selectedTaskKey,
+    pendingRouteKey,
+    loading,
+    tasks,
+    orderedTasks,
+  })
   const current = tasks.find((t) => taskKeyOf(t) === selected) ?? null
+
+  useEffect(() => {
+    if (pin) setSelectedTaskKey(pin)
+  }, [pin])
 
   // Stable, so the memoized panes receiving it don't re-render on unrelated
   // App state.

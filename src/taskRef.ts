@@ -1,4 +1,4 @@
-import type { TaskLink, TaskWithProject } from './types'
+import type { TaskLink } from './types'
 
 export type TaskRef = { projectSlug: string; id: string }
 
@@ -6,7 +6,7 @@ export function taskKey(projectSlug: string, id: string): string {
   return `${projectSlug}/${id}`
 }
 
-export function taskKeyOf(task: TaskWithProject): string {
+export function taskKeyOf(task: TaskRef): string {
   return taskKey(task.projectSlug, task.id)
 }
 
