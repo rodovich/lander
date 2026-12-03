@@ -1,72 +1,71 @@
 import { describe, expect, it } from 'vitest'
 import { taskKeyOf, type TaskRef } from './taskRef'
-import { resolveTaskSelection } from './useTaskRouting'
+import { nextSelectedTaskKey } from './useTaskRouting'
 
 const task = (id: string, projectSlug = 'lander'): TaskRef => ({ id, projectSlug })
 
-describe('resolveTaskSelection', () => {
+describe('nextSelectedTaskKey', () => {
   it.each([
     ['initial load at /', null],
     ['switching projects or archiving the open task', taskKeyOf(task('old', 'other'))],
-  ])('pins the fallback after %s so a later reorder stays on the open task', (_label, priorKey) => {
+  ])('selects the first task after %s and keeps it across later reorders', (_label, priorKey) => {
     const a = task('a')
     const b = task('b')
     const keyA = taskKeyOf(a)
 
-    const initial = resolveTaskSelection({
+    const selected = nextSelectedTaskKey({
       selectedTaskKey: priorKey,
       pendingRouteKey: null,
       loading: false,
       tasks: [a, b],
       orderedTasks: [a, b],
     })
-    expect(initial).toEqual({ selected: keyA, pin: keyA })
+    expect(selected).toBe(keyA)
 
-    const afterReorder = resolveTaskSelection({
-      selectedTaskKey: initial.pin,
+    const afterReorder = nextSelectedTaskKey({
+      selectedTaskKey: selected,
       pendingRouteKey: null,
       loading: false,
       tasks: [a, b],
       orderedTasks: [b, a],
     })
-    expect(afterReorder).toEqual({ selected: keyA, pin: null })
+    expect(afterReorder).toBe(keyA)
   })
 
-  it('does not pin while loading or while a route is pending', () => {
+  it('leaves selection unchanged while loading or while a route is pending', () => {
     const a = task('a')
-    const keyA = taskKeyOf(a)
     const keyTarget = taskKeyOf(task('target', 'other'))
 
     expect(
-      resolveTaskSelection({
-        selectedTaskKey: null,
+      nextSelectedTaskKey({
+        selectedTaskKey: keyTarget,
         pendingRouteKey: null,
         loading: true,
-        tasks: [a],
-        orderedTasks: [a],
+        tasks: [],
+        orderedTasks: [],
       }),
-    ).toEqual({ selected: keyA, pin: null })
+    ).toBe(keyTarget)
 
     expect(
-      resolveTaskSelection({
+      nextSelectedTaskKey({
         selectedTaskKey: keyTarget,
         pendingRouteKey: keyTarget,
         loading: false,
         tasks: [a],
         orderedTasks: [a],
       }),
-    ).toEqual({ selected: keyTarget, pin: null })
+    ).toBe(keyTarget)
   })
 
-  it('returns null when the list is empty', () => {
+  it('clears a stale selection when the loaded list is empty', () => {
     expect(
-      resolveTaskSelection({
-        selectedTaskKey: null,
+      nextSelectedTaskKey({
+        selectedTaskKey: taskKeyOf(task('old', 'other')),
         pendingRouteKey: null,
         loading: false,
         tasks: [],
         orderedTasks: [],
       }),
-    ).toEqual({ selected: null, pin: null })
+    ).toBeNull()
   })
 })

@@ -3,10 +3,7 @@ import type { Dispatch, SetStateAction } from 'react'
 import { taskHref, taskKey, taskKeyOf, taskRefFromPath, type TaskRef } from './taskRef'
 import type { TaskLink, TaskView, TaskWithProject } from './types'
 
-// Derive the open task key and whether a fallback selection should be pinned
-// into state. Pinning once the scope has loaded keeps later list reorders
-// (such as another task relaunching to the top) from switching the open task.
-export function resolveTaskSelection({
+export function nextSelectedTaskKey({
   selectedTaskKey,
   pendingRouteKey,
   loading,
@@ -18,19 +15,12 @@ export function resolveTaskSelection({
   loading: boolean
   tasks: readonly TaskRef[]
   orderedTasks: readonly TaskRef[]
-}): { selected: string | null; pin: string | null } {
-  const selected =
-    selectedTaskKey &&
-    (pendingRouteKey || tasks.some((t) => taskKeyOf(t) === selectedTaskKey))
-      ? selectedTaskKey
-      : orderedTasks[0]
-        ? taskKeyOf(orderedTasks[0])
-        : null
-  const pin =
-    !loading && !pendingRouteKey && selected && selected !== selectedTaskKey
-      ? selected
-      : null
-  return { selected, pin }
+}): string | null {
+  if (loading || pendingRouteKey) return selectedTaskKey
+  if (selectedTaskKey && tasks.some((t) => taskKeyOf(t) === selectedTaskKey)) {
+    return selectedTaskKey
+  }
+  return orderedTasks[0] ? taskKeyOf(orderedTasks[0]) : null
 }
 
 // Which task is open, and the URL that says so. The address is /<project>/<id>:
@@ -77,7 +67,7 @@ export function useTaskRouting({
     [taskLinks],
   )
 
-  const { selected, pin } = resolveTaskSelection({
+  const selected = nextSelectedTaskKey({
     selectedTaskKey,
     pendingRouteKey,
     loading,
@@ -87,8 +77,8 @@ export function useTaskRouting({
   const current = tasks.find((t) => taskKeyOf(t) === selected) ?? null
 
   useEffect(() => {
-    if (pin) setSelectedTaskKey(pin)
-  }, [pin])
+    if (selected !== selectedTaskKey) setSelectedTaskKey(selected)
+  }, [selected, selectedTaskKey])
 
   // Stable, so the memoized panes receiving it don't re-render on unrelated
   // App state.
