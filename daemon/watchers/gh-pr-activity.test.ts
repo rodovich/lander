@@ -5,7 +5,6 @@ import { PermanentWatcherError } from './types'
 
 const PR = '/repos/o/r/pulls/7'
 const TIMELINE = '/repos/o/r/issues/7/timeline?per_page=100&page=1'
-const T0 = '2026-11-03T10:00:00.000Z'
 
 type Fake = {
   author: string
@@ -186,16 +185,18 @@ describe('gh-pr-activity while reviewing someone else’s PR', () => {
     })
   })
 
-  it('counts activity since a given time on its first run', async () => {
+  it('reports activity since a given time immediately on its first run', async () => {
+    const since = later(-10)
     const world: Fake = {
       author: 'alice',
       sha: 'a1',
-      events: [comment('alice', '2026-11-03T10:05:00.000Z', 1)],
+      events: [comment('alice', since, 1), reply('alice', later(-5), 2)],
     }
     expect(await settle(world, undefined)).toBeUndefined()
-    const sinceRun = await run(world, undefined, { since: T0 })
-    expect(sinceRun.fired).toBe(false)
-    expect(await run(world, sinceRun.state, { since: T0 })).toMatchObject({ fired: true })
+    const sinceRun = await run(world, undefined, { since })
+    expect(sinceRun).toMatchObject({ fired: true, message: expect.stringContaining('#r2') })
+    expect(sinceRun).not.toMatchObject({ message: expect.stringContaining('#c1') })
+    expect(await run(world, sinceRun.state, { since })).toMatchObject({ fired: false })
   })
 
   it('reports the same event only once', async () => {

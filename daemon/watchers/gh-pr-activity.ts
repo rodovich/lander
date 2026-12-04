@@ -87,7 +87,8 @@ const ghPrActivity: BundledWatcher = {
           'Whose activity counts: "author" (the PR author) or "others" (anyone but you). Defaults to the author when you are reviewing, and to others on your own PR.',
       },
       since: {
-        description: 'An ISO time to count activity from on the first run; defaults to now.',
+        description:
+          'On the first run, report matching activity after this ISO time immediately. Use the time you last checked the PR to catch activity before arming. The first run defaults to a cutoff of now.',
       },
     },
   },
@@ -133,7 +134,7 @@ const ghPrActivity: BundledWatcher = {
     const growing = fresh.length > 0 || pushed.length > 0
     if (
       fresh.some((a) => a.immediate) ||
-      (pending.length && (!growing || waits > MAX_WAITS))
+      (pending.length && ((!prev && args.since) || !growing || waits > MAX_WAITS))
     )
       return { fired: true, state: settled, message: [...pending, read].join('\n') }
     return { fired: false, state: growing ? { ...settled, pending, waits } : settled }
