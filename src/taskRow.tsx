@@ -9,6 +9,10 @@ import { isUnread } from './readMarker'
 import { SubtasksChip } from './subtasks'
 import type { TaskWithProject } from './types'
 
+function isMenuEvent(event: React.MouseEvent<HTMLLIElement>) {
+  return (event.target as Element).closest('button, [role="menu"]') !== null
+}
+
 // A clock face: the task has something armed to fire later.
 function ClockIcon({ label }: { label: string }) {
   return (
@@ -130,9 +134,12 @@ export const TaskRow = forwardRef<
       onClick={(e) => {
         if (e.detail <= 1) onSelect()
       }}
+      onMouseDown={(e) => {
+        if (e.button === 0 && e.detail > 1 && !isMenuEvent(e))
+          e.preventDefault()
+      }}
       onDoubleClick={(e) => {
-        if (unseen && !(e.target as Element).closest('button, [role="menu"]'))
-          onAction('markRead')
+        if (unseen && !isMenuEvent(e)) onAction('markRead')
       }}
       onKeyDown={onKeyDown}
     >
