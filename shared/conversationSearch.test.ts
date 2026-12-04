@@ -45,9 +45,8 @@ const count = (t: ReturnType<typeof task>, query: string) =>
 const list = (t: ReturnType<typeof task>, query: string, limit: number) =>
   listMatches(conversationIndex(t), query, limit)
 
-// A turn that folds: the opening, the longest sequence, and the last stay —
-// with the tools trailing the last — and the middle note and the tools around
-// it fold away.
+// A turn that folds: the opening, the longest sequence, and the last stay,
+// and the middle note and tools fold away.
 const folding = (over: { input?: string } = {}) => [
   user('u1', 'go'),
   flow('m1', 'opening words'),

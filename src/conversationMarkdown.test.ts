@@ -101,6 +101,7 @@ describe('conversationMarkdown', () => {
         ],
         [{ id: 'r1', startedAt: AT, endedAt: AT }],
       ),
+      { expandedTurns: ['r1:0'] },
     )
     expect(out).toContain('**Bash** `git status`')
     expect(out).not.toContain('git diff')
@@ -118,7 +119,7 @@ describe('conversationMarkdown', () => {
         ],
         [{ id: 'r1', startedAt: AT, endedAt: AT }],
       ),
-      { openDetails: ['t1'] },
+      { openDetails: ['t1'], expandedTurns: ['r1:0'] },
     )
     expect(out).toContain('```\ngit status\ngit diff\n```')
     expect(out).toContain('```\nnothing to commit\n```')
@@ -139,7 +140,7 @@ describe('conversationMarkdown', () => {
         ],
         [{ id: 'r1', startedAt: AT, endedAt: AT }],
       ),
-      { openDetails: ['t1'] },
+      { openDetails: ['t1'], expandedTurns: ['r1:0'] },
     )
     expect(out).toContain('```diff\n- before\n+ after\n```')
     expect(out).toContain('_(blocked)_')
@@ -152,8 +153,8 @@ describe('conversationMarkdown', () => {
     ]
     ;(items[1] as MessageItem).parentId = 't1'
     const t = task(items, [{ id: 'r1', startedAt: AT, endedAt: AT }])
-    expect(md(t)).not.toContain('found it')
-    expect(md(t, { openDetails: ['t1'] })).toContain('> found it')
+    expect(md(t, { expandedTurns: ['r1:0'] })).not.toContain('found it')
+    expect(md(t, { openDetails: ['t1'], expandedTurns: ['r1:0'] })).toContain('> found it')
   })
 
   it('stands a folded stretch down to the summary the fold shows', () => {
@@ -247,7 +248,7 @@ describe('conversationMarkdown', () => {
         [tool('t1', 'r1', { input: 'echo `date`', output: 'a ``` fence' })],
         [{ id: 'r1', startedAt: AT, endedAt: AT }],
       ),
-      { openDetails: ['t1'] },
+      { openDetails: ['t1'], expandedTurns: ['r1:0'] },
     )
     expect(out).toContain('```\necho `date`\n```')
     expect(out).toContain('````\na ``` fence\n````')

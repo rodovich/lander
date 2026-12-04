@@ -102,7 +102,9 @@ describe('RideTurn subagent nesting', () => {
   ]
 
   it('folds subagent items under the spawning chip, out of the main thread', () => {
-    const html = render(trace)
+    const html = render(trace, {
+      disclosure: disclosure({ expandedTurns: new Set(['r1:0']) }),
+    })
     // The spawner renders; its children stay behind the closed disclosure and
     // never open a main-thread group of their own.
     expect(html).toContain('Agent')
@@ -113,7 +115,10 @@ describe('RideTurn subagent nesting', () => {
 
   it('reveals the nested trace when the spawner chip is open', () => {
     const html = render(trace, {
-      disclosure: disclosure({ openDetails: new Set(['sp']) }),
+      disclosure: disclosure({
+        openDetails: new Set(['sp']),
+        expandedTurns: new Set(['r1:0']),
+      }),
     })
     expect(html).toContain('sub-steps')
     expect(html).toContain('read a file')
@@ -340,6 +345,7 @@ describe('RideTurn settled/open footers', () => {
       ],
       {
         ride: settledRide({ outcome }),
+        disclosure: disclosure({ expandedTurns: new Set(['r1:0']) }),
       },
     )
     expect(html).toContain(`Unfinished · ${label}`)

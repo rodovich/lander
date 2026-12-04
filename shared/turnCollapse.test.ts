@@ -27,7 +27,7 @@ describe('planTurnCollapse', () => {
     ], [0, 1, 2])).toEqual([[0], [1], [2]])
     expect(foldSummary(items, [1, 2])).toBe('1 step, 1 tool…')
   })
-  it('keeps opening text before tools and collapses the range before the longest sequence', () => {
+  it('keeps opening text before tools and folds both middle and trailing tools', () => {
     const items = [
       text('intro'),
       tool(),
@@ -41,7 +41,8 @@ describe('planTurnCollapse', () => {
       segments: [
         { hidden: false, indices: [0] },
         { hidden: true, indices: [1, 2, 3] },
-        { hidden: false, indices: [4, 5] },
+        { hidden: false, indices: [4] },
+        { hidden: true, indices: [5] },
       ],
     })
   })
@@ -152,11 +153,14 @@ describe('planTurnCollapse', () => {
     })
   })
 
-  it('does not fold when there is no hidden range before the longest text', () => {
+  it('folds trailing tools after the last message', () => {
     const items = [text('long final answer'), tool()]
 
     expect(plan(items)).toEqual({
-      segments: [{ hidden: false, indices: [0, 1] }],
+      segments: [
+        { hidden: false, indices: [0] },
+        { hidden: true, indices: [1] },
+      ],
     })
   })
 
@@ -180,10 +184,19 @@ describe('planTurnCollapse', () => {
     })
   })
 
-  it('does not fold a trace without flow messages', () => {
+  it('folds a trace without flow messages', () => {
     const items = [tool(), tool()]
 
     expect(plan(items)).toEqual({
+      segments: [{ hidden: true, indices: [0, 1] }],
+    })
+  })
+
+  it('does not fold empty messages with no tools', () => {
+    expect(plan([text('')])).toEqual({
+      segments: [{ hidden: false, indices: [0] }],
+    })
+    expect(plan([text('answer'), text('')])).toEqual({
       segments: [{ hidden: false, indices: [0, 1] }],
     })
   })
