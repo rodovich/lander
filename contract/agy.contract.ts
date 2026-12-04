@@ -317,6 +317,30 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     expect(items.filter((it) => it.kind === 'reprompt')).toEqual([])
   })
 
+  it('prompts the agent again when a second subagent is refused while the parent waits', async () => {
+    const root = testRoot()
+    const after = path.join(root, 'after.txt')
+    const turn = await driveLive(flow, {
+      root,
+      prompt: [
+        'Do these steps in order:',
+        '1. Start a first subagent whose only task is to call run_command with CommandLine "echo subagent-first-probe" and report what happened.',
+        '2. Without ending your turn, wait until that first subagent is no longer active, checking with manage_subagents.',
+        '3. Start a second subagent whose only task is to call run_command with CommandLine "echo subagent-second-probe" and report what happened.',
+        '4. Immediately end your turn by replying "Waiting for second subagent." without calling any more tools, so the system wakes you when it finishes.',
+        `5. Once you are woken up or told the second subagent was refused, call write_to_file to create ${after} with content "after" and reply "done".`,
+      ].join('\n'),
+    })
+
+    const items = (turn.task.items ?? []) as { kind: string; text?: string }[]
+    expect(items.filter((it) => it.kind === 'notice').map((it) => it.text)).toContainEqual(
+      expect.stringMatching(/^Antigravity refused a .+ call in a subagent\.$/),
+    )
+    expect(items.some((it) => it.kind === 'reprompt')).toBe(true)
+    expect(existsSync(after)).toBe(true)
+    expect(turn.task.rides).toHaveLength(1)
+  })
+
   it('finishes a command when it moves to the background, and reports its kill on manage_task', async () => {
     const root = testRoot()
     await onGrant(undefined, { projectPath: root, rule: 'command(sleep)' })

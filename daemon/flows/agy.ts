@@ -755,6 +755,7 @@ async function reduceAgy(
     )
     const subagents = logged.filter((r) => r.conversation !== conversationId)
     const recorded = [...tools].reverse()
+    const subagentActions: string[] = []
     for (const denied of deniedActions) {
       const action =
         typeof denied?.action === 'string' ? denied.action : undefined
@@ -762,22 +763,26 @@ async function reduceAgy(
       const target = recorded.find(([step, t]) =>
         !t.blocked && t.action === action && (t.denied || refusedSteps.has(step)),
       )?.[1]
-      const subagent = target ? undefined : subagents.shift()
       if (target) {
         target.blocked = true
         target.handle.result({ blocked: true })
         refusals.push({ in: 'turn', tool: target.name, input: target.input, seen: !!target.denied })
-      } else if (subagent) {
+      } else if (subagents.length > subagentActions.length) {
         ctx.emit.notice(`Antigravity refused a ${name} call in a subagent.`)
-        // agy lists a subagent's refusal in the turn's result even when the
-        // parent kept working after it.
-        if (subagent.at > lastToolAt)
-          refusals.push({ in: 'subagent', action: name, conversation: subagent.conversation })
+        subagentActions.push(name)
       } else {
         ctx.emit.notice(
           `Antigravity denied a ${name} call this turn without saying which one.`,
         )
         refusals.push({ in: 'unknown', action: name })
+      }
+    }
+    // agy deduplicates denied_actions by action kind and includes earlier
+    // subagent refusals the parent worked past, so check every logged refusal.
+    const action = subagentActions.length === 1 ? subagentActions[0] : 'tool'
+    for (const subagent of subagents) {
+      if (subagent.at > lastToolAt) {
+        refusals.push({ in: 'subagent', action, conversation: subagent.conversation })
       }
     }
   }

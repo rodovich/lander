@@ -782,46 +782,107 @@ it('prompts the agent again with only what it can\'t see, for as long as agy kee
   }
 })
 
+async function driveSubagentRefusal({
+  callsAt,
+  log,
+  deniedActions = [{ action: 'command', display_name: 'Bash' }],
+  extraSteps = [],
+}: {
+  callsAt: Date
+  log: string
+  deniedActions?: { action: string; display_name: string }[]
+  extraSteps?: string[]
+}) {
+  vi.setSystemTime(callsAt)
+  const g = fixture([[
+    init('conv-s'),
+    toolStep(2, 'invoke_subagent', { Subagents: [{ TypeName: 'self', Role: 'Probe Runner' }] }),
+    ...extraSteps,
+    result({ response: 'Done', denied_actions: deniedActions }),
+  ]])
+  g.later = [{ chunks: [[result({ response: 'Done' })]] }]
+  const driven = await driveFlow(g, flow(undefined, log))
+  const items = (applyEvents(goldenInput(g).start, driven.events).items ?? []) as (BlockedItem & { text?: string })[]
+  const notices = items.filter((it) => it.kind === 'notice').map((it) => it.text)
+  return { spawns: driven.spawns, kinds: items.map((it) => it.kind), items, notices }
+}
+
 it('prompts the agent again for a subagent\'s refusal only when it made no call after it', async () => {
-  const env = { LANDER_API: 'http://api.test', LANDER_PROJECT: 'proj', LANDER_TASK: 'task-1', LANDER_TOKEN: 'tok' }
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, statusText: 'OK', json: async () => ({}) }) as Response))
   const refusedAt = new Date(2026, 9, 19, 11, 3, 49, 944)
   vi.useFakeTimers({ toFake: ['Date'] })
   try {
-    const drive = async (callsAt: Date) => {
-      vi.setSystemTime(callsAt)
-      const g = fixture([[
-        init('conv-s'),
-        toolStep(2, 'invoke_subagent', { Subagents: [{ TypeName: 'self', Role: 'Probe Runner' }] }),
-        toolStep(3, 'manage_subagents', { Action: 'list' }),
-        result({
-          response: 'Done',
-          denied_actions: [{ action: 'command', display_name: 'Bash' }],
-        }),
-      ]])
-      g.start = { ...g.start, env }
-      g.later = [{ chunks: [[result({ response: 'Done' })]] }]
-      const driven = await driveFlow(g, flow(undefined, refusalLine('sub-conv', 2, refusedAt)))
-      const items = (applyEvents(goldenInput(g).start, driven.events).items ?? []) as (BlockedItem & { text?: string })[]
-      return { spawns: driven.spawns, kinds: items.map((it) => it.kind), items }
-    }
+    const log = refusalLine('sub-conv', 2, refusedAt)
+    const extraSteps = [toolStep(3, 'manage_subagents', { Action: 'list' })]
 
-    const carriedOn = await drive(new Date(refusedAt.getTime() + 1000))
+    const carriedOn = await driveSubagentRefusal({ callsAt: new Date(refusedAt.getTime() + 1000), log, extraSteps })
     expect(carriedOn.spawns).toHaveLength(1)
     expect(carriedOn.kinds).not.toContain('reprompt')
-    expect(carriedOn.items).toContainEqual(expect.objectContaining({
-      kind: 'notice', text: 'Antigravity refused a Bash call in a subagent.',
-    }))
+    expect(carriedOn.notices).toEqual(['Antigravity refused a Bash call in a subagent.'])
     expect(blockedRequests(carriedOn.items)).toEqual([])
 
-    const stopped = await drive(new Date(refusedAt.getTime() - 1000))
+    const stopped = await driveSubagentRefusal({ callsAt: new Date(refusedAt.getTime() - 1000), log, extraSteps })
     expect(stopped.spawns).toHaveLength(2)
     expect(stopped.spawns[1].args.slice(0, 2)).toEqual([
       '-p', agyRepromptMessage([{ in: 'subagent', action: 'Bash', conversation: 'sub-conv' }]),
     ])
   } finally {
     vi.useRealTimers()
-    vi.unstubAllGlobals()
+  }
+})
+
+it('checks every logged subagent refusal when denied_actions deduplicates them', async () => {
+  const callsAt = new Date(2026, 9, 19, 11, 3, 49, 944)
+  const before = new Date(callsAt.getTime() - 2000)
+  const earlier = new Date(callsAt.getTime() - 1000)
+  const after1 = new Date(callsAt.getTime() + 1000)
+  const after2 = new Date(callsAt.getTime() + 2000)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const secondAfter = await driveSubagentRefusal({
+      callsAt,
+      log: refusalLine('sub-1', 2, before) + refusalLine('sub-2', 3, after1),
+    })
+    expect(secondAfter.notices).toEqual(['Antigravity refused a Bash call in a subagent.'])
+    expect(secondAfter.spawns).toHaveLength(2)
+    expect(secondAfter.spawns[1].args.slice(0, 2)).toEqual([
+      '-p', agyRepromptMessage([{ in: 'subagent', action: 'Bash', conversation: 'sub-2' }]),
+    ])
+
+    const allBefore = await driveSubagentRefusal({
+      callsAt,
+      log: refusalLine('sub-1', 2, before) + refusalLine('sub-2', 3, earlier),
+    })
+    expect(allBefore.notices).toEqual(['Antigravity refused a Bash call in a subagent.'])
+    expect(allBefore.spawns).toHaveLength(1)
+
+    const bothAfter = await driveSubagentRefusal({
+      callsAt,
+      log: refusalLine('sub-1', 2, after1) + refusalLine('sub-2', 3, after2),
+    })
+    expect(bothAfter.notices).toEqual(['Antigravity refused a Bash call in a subagent.'])
+    expect(bothAfter.spawns).toHaveLength(2)
+    expect(bothAfter.spawns[1].args.slice(0, 2)).toEqual([
+      '-p', agyRepromptMessage([
+        { in: 'subagent', action: 'Bash', conversation: 'sub-1' },
+        { in: 'subagent', action: 'Bash', conversation: 'sub-2' },
+      ]),
+    ])
+
+    const mixedActions = await driveSubagentRefusal({
+      callsAt,
+      deniedActions: [{ action: 'command', display_name: 'Bash' }, { action: 'write_file', display_name: 'WriteToFile' }],
+      log: refusalLine('sub-1', 2, before) + refusalLine('sub-2', 3, earlier) + refusalLine('sub-3', 4, after1),
+    })
+    expect(mixedActions.notices).toEqual([
+      'Antigravity refused a Bash call in a subagent.',
+      'Antigravity refused a WriteToFile call in a subagent.',
+    ])
+    expect(mixedActions.spawns).toHaveLength(2)
+    expect(mixedActions.spawns[1].args.slice(0, 2)).toEqual([
+      '-p', agyRepromptMessage([{ in: 'subagent', action: 'tool', conversation: 'sub-3' }]),
+    ])
+  } finally {
+    vi.useRealTimers()
   }
 })
 
