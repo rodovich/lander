@@ -233,9 +233,8 @@ the reload can land mid-turn on a riding task.
 
 ## Run idle timeout
 
-The server supplies a 15-minute idle timeout on every `start-run` message. The
-supervisor uses that required value directly and re-arms its watchdog on host
-stdout or stderr. There is no separate daemon timeout setting.
+The daemon's run manager (`daemon/run.ts`) stops a run that goes 15 minutes
+without host stdout or stderr, and reports the kill on its `done`.
 
 The watchdog measures wall-clock silence, and the loop clock counts time the Mac
 spent asleep — so a machine that sleeps under a live turn hands the watchdog a run

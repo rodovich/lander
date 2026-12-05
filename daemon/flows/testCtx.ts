@@ -81,7 +81,6 @@ export function goldenInput(g: Golden): HostInput {
       prompt: 'do the thing',
       task: {},
       env: { LANDER_TASK: 'task-1', LANDER_PROJECT: 'proj' },
-      idleTimeoutMs: 600_000,
       ...g.start,
     },
     root: '/repo',

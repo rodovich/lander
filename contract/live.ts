@@ -97,7 +97,6 @@ export async function driveLive(
       ...(opts.allow ? { allow: opts.allow } : {}),
     },
     env: { ...opts.env, ...INERT_ENV },
-    idleTimeoutMs: 600_000,
     ...(prior?.sessionId ? { sessionId: prior.sessionId } : {}),
     ...(prior?.turnContext ? { turnContext: prior.turnContext } : {}),
     ...(prior?.flowState ? { flowState: prior.flowState } : {}),

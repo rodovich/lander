@@ -42,7 +42,6 @@ function makeStart(over: Partial<StartRunMessage> = {}): StartRunMessage {
     prompt: 'prompt',
     task: {},
     env: { LANDER_TASK: 'task-1' },
-    idleTimeoutMs: 60_000,
     ...over,
   }
 }
@@ -213,8 +212,8 @@ describe('daemon run manager', () => {
   it('idle-stops the host and synthesizes a non-interrupted failed done', () => {
     vi.useFakeTimers()
     try {
-      const h = harness()
-      h.manager.startRun(makeStart({ idleTimeoutMs: 50 }))
+      const h = harness({ idleWindowMs: 50 })
+      h.manager.startRun(makeStart())
       const host = h.hosts[0]
 
       vi.advanceTimersByTime(49)
@@ -238,6 +237,19 @@ describe('daemon run manager', () => {
     }
   })
 
+  it('outlasts the Claude CLI’s 600s foreground-Bash cap by default', () => {
+    vi.useFakeTimers()
+    try {
+      const h = harness()
+      h.manager.startRun(makeStart())
+      vi.advanceTimersByTime(600_000)
+      push(h.hosts[0], { kind: 'activity' })
+      expect(h.hosts[0].kill).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   describe('a flow waiting on background work', () => {
     const MINUTE = 60_000
     const wait = (host: FakeHost, until: number | null) => push(host, { kind: 'waiting', until })
@@ -245,8 +257,8 @@ describe('daemon run manager', () => {
     it('stays silent until the flow’s deadline plus a grace period, then is stopped', () => {
       vi.useFakeTimers({ now: 0 })
       try {
-        const h = harness()
-        h.manager.startRun(makeStart({ idleTimeoutMs: 50 }))
+        const h = harness({ idleWindowMs: 50 })
+        h.manager.startRun(makeStart())
         const host = h.hosts[0]
         wait(host, 10 * MINUTE)
 
@@ -265,8 +277,8 @@ describe('daemon run manager', () => {
     it('returns to the idle window once the wait ends', () => {
       vi.useFakeTimers({ now: 0 })
       try {
-        const h = harness()
-        h.manager.startRun(makeStart({ idleTimeoutMs: 50 }))
+        const h = harness({ idleWindowMs: 50 })
+        h.manager.startRun(makeStart())
         const host = h.hosts[0]
         wait(host, 10 * MINUTE)
         vi.advanceTimersByTime(5 * MINUTE)
@@ -284,8 +296,8 @@ describe('daemon run manager', () => {
     it('keeps the idle window when it is longer than the wait', () => {
       vi.useFakeTimers({ now: 0 })
       try {
-        const h = harness()
-        h.manager.startRun(makeStart({ idleTimeoutMs: 15 * MINUTE }))
+        const h = harness({ idleWindowMs: 15 * MINUTE })
+        h.manager.startRun(makeStart())
         const host = h.hosts[0]
         wait(host, MINUTE)
 
@@ -357,8 +369,8 @@ describe('daemon run manager', () => {
     it('counts activity without forwarding it, then kills the run after silence', () => {
       vi.useFakeTimers()
       try {
-        const h = harness()
-        h.manager.startRun(makeStart({ idleTimeoutMs: 60_000 }))
+        const h = harness({ idleWindowMs: 60_000 })
+        h.manager.startRun(makeStart())
         const host = h.hosts[0]
 
         for (let i = 0; i < 3; i++) {

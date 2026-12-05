@@ -110,7 +110,6 @@ const start = (runId: string): ServerToDaemon => ({
   prompt: 'prompt',
   task: {},
   env: {},
-  idleTimeoutMs: 0,
 })
 
 // Resolve the next channel event, or null if none arrives within `ms` — lets us

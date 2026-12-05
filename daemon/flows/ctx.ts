@@ -241,10 +241,6 @@ export type CtxState = {
 export type SpawnOpts = {
   cwd?: string
   env?: Record<string, string>
-  // Reserved at v1: the idle watchdog is supervisor-owned (keyed to
-  // StartRunMessage.idleTimeoutMs, armed on host output) and no daemon→host
-  // channel exists to convey a per-spawn override. Accepted and ignored.
-  idleTimeoutMs?: number
 }
 
 export type SpawnedChild = {

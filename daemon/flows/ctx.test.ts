@@ -37,7 +37,6 @@ function makeStart(over: Partial<StartRunMessage> = {}): StartRunMessage {
     prompt: 'hello',
     task: {},
     env: { LANDER_TASK: 'task-1' },
-    idleTimeoutMs: 60_000,
     ...over,
   }
 }

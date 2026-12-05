@@ -132,7 +132,15 @@ export type RunManagerOptions = {
   onEmpty?: () => void
   // How long a stopped host gets to exit before its process group is SIGKILLed.
   stopGraceMs?: number
+  // How long a run may go without host output before it is stopped.
+  idleWindowMs?: number
 }
+
+// The Claude CLI moves a foreground Bash command to the background at 600s and
+// reports it, which counts as output. A window at or under that kills the run
+// first, so it has to stay above 600s. Past that it is a policy call: how long
+// a stalled model, API call or tool may hold a ride before the user is told.
+const DEFAULT_IDLE_WINDOW_MS = 15 * 60_000
 
 const DEFAULT_RUN_BUFFER_TTL_MS = 120_000
 
@@ -180,6 +188,7 @@ export function createRunManager({
   spawnHost = () => spawnHostProcess(HOST_ENTRY),
   onEmpty = () => {},
   stopGraceMs = 2 * HOST_STOP_GRACE_MS,
+  idleWindowMs = DEFAULT_IDLE_WINDOW_MS,
 }: RunManagerOptions): RunManager {
   const runs = new Map<string, Run>()
   // Runs interrupted during the async pre-spawn window (attachment
@@ -363,7 +372,6 @@ export function createRunManager({
     // The activity-armed idle watchdog acts *through* the boundary: it arms on any
     // host output and, on fire, stops the host.
     let timer: ReturnType<typeof setTimeout> | undefined
-    const idleWindowMs = msg.idleTimeoutMs
     let waitingUntil: number | null = null
     let armedWindowMs = idleWindowMs
     const arm = () => {

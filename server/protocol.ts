@@ -184,7 +184,6 @@ export type StartRunMessage = {
   // Additive; absent until a flow has written state.
   flowStateRev?: number
   env: Record<string, string>
-  idleTimeoutMs: number
 }
 
 // Persist a project-wide permission rule through the daemon because provider
