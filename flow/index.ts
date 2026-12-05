@@ -32,6 +32,7 @@ export {
 } from './codex-stream'
 
 export { cliVersion } from './cli-version'
+export { createRecovery } from './recovery'
 
 // ── Attachment manifest ─────────────────────────────────────────────────────
 export {

@@ -34,8 +34,9 @@ session id.
 A conversation runs on headless CLI processes read through their documented
 machine-readable output: `claude -p --output-format stream-json`,
 `codex exec --json`, and `agy -p --output-format stream-json`. Each turn starts
-a fresh process that resumes the provider's own session by id. The Antigravity
-flow may start more than one in a turn (see below). Around that, flows use what
+a fresh process that resumes the provider's own session by id. Claude and
+Antigravity can continue the same session in another process within one ride
+after a premature exit. Around that, flows use what
 each CLI offers for the rest: its config files for permission grants, a hook
 (Claude's Stop hook records the cwd), a debug log (agy's `--log-file`), and
 short-lived side calls for facts the turn's output doesn't carry. The side calls

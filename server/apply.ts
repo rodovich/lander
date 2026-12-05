@@ -240,6 +240,7 @@ export function applyUpdate(task: ApplyTask, update: ApplyUpdate): void {
             rideId,
             kind: s.kind,
             text: s.text ?? '',
+            ...(s.kind === 'reprompt' && s.recoveryReason ? { recoveryReason: s.recoveryReason } : {}),
           })
           firstAt ??= s.createdAt
         } else if (s.kind === 'tool_use') {

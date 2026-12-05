@@ -9,6 +9,7 @@ import {
   addUsage,
   backgroundWait,
   checkoutNote,
+  createRecovery,
   fillTaskPrompt,
   gitContext as realGitContext,
   projectDocBlock,
@@ -45,13 +46,8 @@ export const meta: FlowMeta = {
   inputs: {},
 }
 
-// Claude regenerates its default system prompt every invocation, and lander runs
-// one `claude -p` process per turn — so anything dynamic in that prompt (the git
-// status snapshot changes on any commit or file edit) busts the prompt cache for
-// the entire conversation on the next turn. includeGitInstructions:false removes
-// the snapshot along with the built-in git workflow instructions; the snapshot
-// moves into the per-turn task-context block, and the instructions worth keeping
-// return as static text below.
+// Claude gets the Git snapshot in the turn's message so routine repo changes
+// leave its cached system prompt stable.
 const GIT_TIPS = [
   '# Git',
   '- Interactive flags (`-i`, e.g. `git rebase -i`, `git add -i`) are not supported in this environment.',
@@ -73,6 +69,10 @@ const LONG_COMMAND_TIPS = [
   "- In a subagent, run long commands in the foreground instead, in pieces that each finish within the 10-minute Bash timeout. Ending its turn ends a subagent: nothing wakes it when a background command finishes, and the command is killed when the task's turn ends.",
 ].join('\n')
 
+const BACKGROUND_WAIT_RECOVERY_PROMPT =
+  '[lander] Claude Code stopped unfinished background work after your last reply when its wait limit expired. ' +
+  'Check the existing edits and partial results, then finish any work the user still needs. ' +
+  'Keep the remaining work in the main turn or wait for it there before replying.'
 const BACKGROUND_WAIT_LIMIT_WARNING =
   /^Background tasks still running [^\r\n]+; (?:stopping them|terminating)\. Set CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 to wait indefinitely\.$/m
 
@@ -112,9 +112,6 @@ export function makeFlow({
       const known = ctx.state.get(['sessionId'])
       const resuming = typeof known === 'string' && known.length > 0
       const sessionId = resuming ? (known as string) : mint()
-      const sessionArgs = resuming
-        ? ['--resume', sessionId]
-        : ['--session-id', sessionId]
       // Written (and flushed) before the spawn, so a crash between here and the
       // first output cannot lose the identity of a session claude already has.
       if (!resuming) ctx.state.set(['sessionId'], sessionId)
@@ -135,196 +132,205 @@ export function makeFlow({
       const promptParts = turnPromptParts(ctx.turn)
       if (block) promptParts.push(block)
 
-      const args = [
-        ...sessionArgs,
-        ...buildClaudeArgs(ctx, promptParts.join('\n\n'), {
-          landerBin,
-          taskPromptTemplate,
-          projectDoc: resolveProjectDoc(ctx.task, readProjectDoc),
-        }),
-      ]
-
-      const child = ctx.spawn('claude', args, {
-        env: {
-          ...ctx.task.env,
-          // No existence gate: the daemon always supplies these, and `lander
-          // attachment cat/ls` must reach a file attached on an earlier turn.
-          // Only --add-dir is gated on the dir actually existing.
-          ...(ctx.turn.filesDir
-            ? { LANDER_FILES_DIR: ctx.turn.filesDir }
-            : {}),
-          ...(ctx.turn.run ? { LANDER_RUN: ctx.turn.run } : {}),
-        },
-      })
-
-      // ── Reduce ───────────────────────────────────────────────────────────
-      const tools = new Map<string, ToolHandle>()
-      const groups = new Map<string, GroupHandle>()
-      const groupFor = (id: string | undefined): GroupHandle | undefined => {
-        if (id === undefined) return undefined
-        let g = groups.get(id)
-        if (!g) groups.set(id, (g = ctx.emit.group()))
-        return g
-      }
-
+      const projectDoc = resolveProjectDoc(ctx.task, readProjectDoc)
+      const recover = createRecovery(ctx)
       let usage: Usage | undefined
-      // The token counts of every result event so far. One process can report
-      // several: a background task finishing after the turn's result wakes the
-      // model again, and each result counts only its own model turns.
       let resultsUsage: Usage | undefined
-      let usageInf: string | undefined
-      // The session's running totals as of the previous turn, which this turn's
-      // cost is the difference from. A fresh session starts from zero; a resumed
-      // one whose previous totals were never recorded has no baseline. A turn
-      // killed before its result leaves the baseline behind, so its cost lands
-      // on the next turn rather than going uncounted.
+      let sessionCostUsd: number | undefined
       const priorTotals: SessionTotals | undefined = resuming
         ? readSessionTotals(ctx.state.get(['sessionTotals']))
         : { costUsd: 0, tokens: 0 }
-      let stderrText = ''
-      let apiError: string | undefined
-      let sessionNotFound = false
-      const waitingUntil = backgroundWait()
 
-      const collectStderr = (async () => {
-        for await (const l of child.stderr) stderrText += `${l}\n`
-      })()
+      for (let recovering = false; ; recovering = true) {
+        const resume = resuming || recovering
+        const prompt = recovering ? BACKGROUND_WAIT_RECOVERY_PROMPT : promptParts.join('\n\n')
+        const args = [
+          resume ? '--resume' : '--session-id',
+          sessionId,
+          ...buildClaudeArgs(ctx, prompt, { landerBin, taskPromptTemplate, projectDoc }),
+        ]
+        const child = ctx.spawn('claude', args, {
+          env: {
+            ...ctx.task.env,
+            // No existence gate: the daemon always supplies these, and `lander
+            // attachment cat/ls` must reach a file attached on an earlier turn.
+            // Only --add-dir is gated on the dir actually existing.
+            ...(ctx.turn.filesDir
+              ? { LANDER_FILES_DIR: ctx.turn.filesDir }
+              : {}),
+            ...(ctx.turn.run ? { LANDER_RUN: ctx.turn.run } : {}),
+          },
+        })
 
-      for await (const line of child.lines()) {
-        const trimmed = line.trim()
-        if (!trimmed) continue
-        const r = reduceStreamLine(trimmed, ctx.now())
-
-        if (r.turnStarted) {
-          ctx.emit.committed()
-          // Recorded only once claude has taken the turn, so a context block it
-          // never received is sent again.
-          if (context.changed && !contextRecorded) {
-            ctx.state.set(['turnContext'], context.record)
-            contextRecorded = true
-          }
+        // ── Reduce ───────────────────────────────────────────────────────────
+        const tools = new Map<string, ToolHandle>()
+        const groups = new Map<string, GroupHandle>()
+        const groupFor = (id: string | undefined): GroupHandle | undefined => {
+          if (id === undefined) return undefined
+          let g = groups.get(id)
+          if (!g) groups.set(id, (g = ctx.emit.group()))
+          return g
         }
-        if (r.apiError) apiError = r.apiError
-        if (r.sessionNotFound) sessionNotFound = true
-        ctx.emit.waiting(waitingUntil(r, Date.parse(ctx.now())))
-        if (r.drivingModel) ctx.emit.meter({ drivingModel: r.drivingModel })
-        if (r.cliVersion) ctx.emit.meter({ cliVersion: r.cliVersion })
-        // Claude reports a reliable reset time, so the scheduled-retry option is
-        // safe to arm from it (meta.capabilities.rateLimitRetry). The retry ask
-        // itself stays a platform ask, raised server-side.
-        if (r.rateLimitResetsAt)
-          ctx.emit.meter({ rateLimitResetsAt: r.rateLimitResetsAt })
 
-        for (const step of r.steps) {
-          if (step.kind === 'context') {
-            if (step.context) ctx.emit.context(step.context)
-            // Compaction can summarize earlier context blocks away, so the next
-            // turn sends every part again.
-            if (step.context?.action === 'compaction' && step.context.phase === 'completed')
-              ctx.state.delete(['turnContext'])
-          } else if (step.kind === 'tool_use') {
-            const h = ctx.emit.tool({
-              name: step.tool ?? '',
-              input: step.input ?? '',
-              ...(step.inputFull !== undefined
-                ? { inputFull: step.inputFull }
-                : {}),
-              ...(step.rule !== undefined
-                ? { rule: anchorFileRule(step.rule) }
-                : {}),
-              ...(step.edits !== undefined ? { edits: step.edits } : {}),
-              ...(groupFor(step.inferenceId) !== undefined
-                ? { group: groupFor(step.inferenceId) }
-                : {}),
-              ...(step.parentToolUseId !== undefined &&
-              tools.get(step.parentToolUseId)
-                ? { parent: tools.get(step.parentToolUseId) }
-                : {}),
-            })
-            if (step.toolUseId !== undefined) tools.set(step.toolUseId, h)
-          } else if (step.kind === 'text') {
-            ctx.emit.message(step.text ?? '', {
-              ...(groupFor(step.inferenceId) !== undefined
-                ? { group: groupFor(step.inferenceId) }
-                : {}),
-              ...(step.parentToolUseId !== undefined &&
-              tools.get(step.parentToolUseId)
-                ? { parent: tools.get(step.parentToolUseId) }
-                : {}),
-            })
-          } else {
-            // A result whose call was never observed opening still has to land;
-            // synthesize the open so the lifecycle is well-formed rather than
-            // leaving an orphan for the server's fallback to adopt.
-            const localId = step.toolUseId
-            let h = localId !== undefined ? tools.get(localId) : undefined
-            if (!h) {
-              h = ctx.emit.tool({
+        let usageInf: string | undefined
+        let hasMainText = false
+        let stderrText = ''
+        let apiError: string | undefined
+        let sessionNotFound = false
+        const waitingUntil = backgroundWait()
+
+        const collectStderr = (async () => {
+          for await (const l of child.stderr) stderrText += `${l}\n`
+        })()
+
+        for await (const line of child.lines()) {
+          const trimmed = line.trim()
+          if (!trimmed) continue
+          const r = reduceStreamLine(trimmed, ctx.now())
+
+          if (r.turnStarted) {
+            ctx.emit.committed()
+            // Recorded only once claude has taken the turn, so a context block it
+            // never received is sent again.
+            if (context.changed && !contextRecorded) {
+              ctx.state.set(['turnContext'], context.record)
+              contextRecorded = true
+            }
+          }
+          if (r.apiError) apiError = r.apiError
+          if (r.sessionNotFound) sessionNotFound = true
+          ctx.emit.waiting(waitingUntil(r, Date.parse(ctx.now())))
+          if (r.drivingModel) ctx.emit.meter({ drivingModel: r.drivingModel })
+          if (r.cliVersion) ctx.emit.meter({ cliVersion: r.cliVersion })
+          // Claude reports a reliable reset time, so the scheduled-retry option is
+          // safe to arm from it (meta.capabilities.rateLimitRetry). The retry ask
+          // itself stays a platform ask, raised server-side.
+          if (r.rateLimitResetsAt)
+            ctx.emit.meter({ rateLimitResetsAt: r.rateLimitResetsAt })
+
+          for (const step of r.steps) {
+            if (step.kind === 'context') {
+              if (step.context) ctx.emit.context(step.context)
+              // Compaction can summarize earlier context blocks away, so the next
+              // turn sends every part again.
+              if (step.context?.action === 'compaction' && step.context.phase === 'completed')
+                ctx.state.delete(['turnContext'])
+            } else if (step.kind === 'tool_use') {
+              const h = ctx.emit.tool({
                 name: step.tool ?? '',
                 input: step.input ?? '',
+                ...(step.inputFull !== undefined
+                  ? { inputFull: step.inputFull }
+                  : {}),
+                ...(step.rule !== undefined
+                  ? { rule: anchorFileRule(step.rule) }
+                  : {}),
+                ...(step.edits !== undefined ? { edits: step.edits } : {}),
+                ...(groupFor(step.inferenceId) !== undefined
+                  ? { group: groupFor(step.inferenceId) }
+                  : {}),
                 ...(step.parentToolUseId !== undefined &&
                 tools.get(step.parentToolUseId)
                   ? { parent: tools.get(step.parentToolUseId) }
                   : {}),
               })
-              if (localId !== undefined) tools.set(localId, h)
-            }
-            h.result({
-              ...(step.text !== undefined ? { output: step.text } : {}),
-              ...(step.isError !== undefined ? { isError: step.isError } : {}),
-            })
-          }
-        }
-
-        // The turn's reply text carries no step of its own: an assistant text
-        // block already emitted one, and the terminal result event's
-        // authoritative reply would duplicate the message if it emitted another.
-        if (r.finalText !== undefined) ctx.emit.reply(r.finalText)
-
-        // Denials are named after the fact by the terminal result event, so they
-        // fold onto calls emitted in an earlier batch.
-        for (const deniedId of r.blockedIds ?? []) {
-          const h = tools.get(deniedId)
-          if (h) h.result({ blocked: true })
-        }
-
-        if (r.usage) {
-          if (r.usageFinal) {
-            // The result event's total is authoritative for the counts but
-            // carries no diagnostics — keep the streamed cache-miss record.
-            resultsUsage = addUsage(resultsUsage, r.usage)
-            usage = usage?.cacheMiss
-              ? { ...resultsUsage, cacheMiss: usage.cacheMiss }
-              : resultsUsage
-            if (r.sessionTotals) {
-              const costUsd = sessionCost(r.sessionTotals, priorTotals, usage)
-              usage = {
-                ...usage,
-                ...(costUsd !== undefined ? { costUsd } : {}),
-                sessionCostUsd: r.sessionTotals.costUsd,
+              if (step.toolUseId !== undefined) tools.set(step.toolUseId, h)
+            } else if (step.kind === 'text') {
+              if (step.parentToolUseId === undefined) hasMainText = true
+              ctx.emit.message(step.text ?? '', {
+                ...(groupFor(step.inferenceId) !== undefined
+                  ? { group: groupFor(step.inferenceId) }
+                  : {}),
+                ...(step.parentToolUseId !== undefined &&
+                tools.get(step.parentToolUseId)
+                  ? { parent: tools.get(step.parentToolUseId) }
+                  : {}),
+              })
+            } else {
+              // A result whose call was never observed opening still has to land;
+              // synthesize the open so the lifecycle is well-formed rather than
+              // leaving an orphan for the server's fallback to adopt.
+              const localId = step.toolUseId
+              let h = localId !== undefined ? tools.get(localId) : undefined
+              if (!h) {
+                h = ctx.emit.tool({
+                  name: step.tool ?? '',
+                  input: step.input ?? '',
+                  ...(step.parentToolUseId !== undefined &&
+                  tools.get(step.parentToolUseId)
+                    ? { parent: tools.get(step.parentToolUseId) }
+                    : {}),
+                })
+                if (localId !== undefined) tools.set(localId, h)
               }
-              ctx.state.set(['sessionTotals'], r.sessionTotals)
+              h.result({
+                ...(step.text !== undefined ? { output: step.text } : {}),
+                ...(step.isError !== undefined ? { isError: step.isError } : {}),
+              })
             }
-            ctx.emit.meter({ usage })
-          } else if (r.usageInferenceId !== usageInf) {
-            usageInf = r.usageInferenceId
-            usage = addUsage(usage, r.usage)
-            ctx.emit.meter({ usage })
+          }
+
+          if (r.finalText !== undefined && (!recovering || r.finalText.trim())) {
+            if (recovering && !hasMainText && r.turnEnded) {
+              ctx.emit.message(r.finalText, { final: true })
+              hasMainText = true
+            } else {
+              ctx.emit.reply(r.finalText)
+            }
+          }
+
+          // Denials are named after the fact by the terminal result event, so they
+          // fold onto calls emitted in an earlier batch.
+          for (const deniedId of r.blockedIds ?? []) {
+            const h = tools.get(deniedId)
+            if (h) h.result({ blocked: true })
+          }
+
+          if (r.usage) {
+            if (r.usageFinal) {
+              // The result event's total is authoritative for the counts but
+              // carries no diagnostics — keep the streamed cache-miss record.
+              resultsUsage = addUsage(resultsUsage, r.usage)
+              usage = usage?.cacheMiss
+                ? { ...resultsUsage, cacheMiss: usage.cacheMiss }
+                : resultsUsage
+              if (r.sessionTotals) {
+                const costUsd = sessionCost(r.sessionTotals, priorTotals, usage)
+                sessionCostUsd = r.sessionTotals.costUsd
+                usage = {
+                  ...usage,
+                  ...(costUsd !== undefined ? { costUsd } : {}),
+                }
+                ctx.state.set(['sessionTotals'], r.sessionTotals)
+              }
+            } else if (r.usageInferenceId !== usageInf) {
+              usageInf = r.usageInferenceId
+              usage = addUsage(usage, r.usage)
+            } else {
+              continue
+            }
+            ctx.emit.meter({ usage: { ...usage, ...(sessionCostUsd !== undefined ? { sessionCostUsd } : {}) } })
           }
         }
-      }
 
-      const exitCode = await child.exit
-      await collectStderr
-      if (exitCode === 0 && BACKGROUND_WAIT_LIMIT_WARNING.test(stderrText)) {
-        ctx.emit.notice('Claude Code stopped unfinished background work after reaching its wait limit.')
-      }
-      return {
-        exitCode,
-        // The API error leads: the retry ask quotes the first line, and the
-        // CLI's own stderr can open with a terse machine-formatted diagnostic.
-        stderr: [apiError, stderrText.trim()].filter(Boolean).join('\n'),
-        ...(resuming && sessionNotFound ? { cause: 'session-lost' as const } : {}),
+        const exitCode = await child.exit
+        await collectStderr
+        if (exitCode === 0 && !apiError && !sessionNotFound && BACKGROUND_WAIT_LIMIT_WARNING.test(stderrText) &&
+            await recover({
+              reason: 'background-wait-limit',
+              prompt: BACKGROUND_WAIT_RECOVERY_PROMPT,
+              interruption: 'Claude Code stopped unfinished background work after reaching its wait limit.',
+            })) {
+          ctx.emit.waiting(null)
+          continue
+        }
+        return {
+          exitCode,
+          // The API error leads: the retry ask quotes the first line, and the
+          // CLI's own stderr can open with a terse machine-formatted diagnostic.
+          stderr: [apiError, stderrText.trim()].filter(Boolean).join('\n'),
+          ...(resume && sessionNotFound ? { cause: 'session-lost' as const } : {}),
+        }
       }
     },
   }

@@ -1,5 +1,5 @@
 import type { ContextAction, ContextDetails } from '../shared/context'
-import type { CacheMiss } from '../shared/stream'
+import type { CacheMiss, RecoveryReason } from '../shared/stream'
 
 export type TokenUsage = {
   input: number
@@ -279,6 +279,7 @@ export type NoticeItem = ItemCommon & {
 export type RepromptItem = ItemCommon & {
   kind: 'reprompt'
   text: string
+  recoveryReason?: RecoveryReason
 }
 
 export type Item =

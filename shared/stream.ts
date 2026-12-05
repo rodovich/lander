@@ -1,5 +1,7 @@
 import type { ContextUpdate } from './context'
 
+export type RecoveryReason = 'permission-refused' | 'background-wait-limit'
+
 export type Step = {
   // `notice`: a flow's own note about the turn, carried in `text`.
   // `reprompt`: the flow prompted its agent again within the turn; `text` is
@@ -7,6 +9,7 @@ export type Step = {
   kind: 'text' | 'tool_use' | 'tool_result' | 'context' | 'notice' | 'reprompt'
   context?: ContextUpdate
   text?: string
+  recoveryReason?: RecoveryReason
   tool?: string
   input?: string
   // tool_use only: the identifying input field untruncated and newline-preserving

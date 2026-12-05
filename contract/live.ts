@@ -108,7 +108,9 @@ export async function driveLive(
     { start, root: opts.root, cwd: opts.root },
     { emit: (e) => events.push(e), spawn, onStderr: () => {} },
   )
-  await runtime.runTurn(flow)
+  await runtime.runTurn({
+    onTurn: (ctx) => flow.onTurn({ ...ctx, view: async () => ({ status: 'riding' }) }),
+  })
   const done = events.find((e) => e.kind === 'done') as
     | Extract<HostEvent, { kind: 'done' }>
     | undefined

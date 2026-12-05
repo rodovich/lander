@@ -33,7 +33,7 @@ import type {
   StatePatchOp,
   WatcherMeta,
 } from '../../server/protocol'
-import type { Step, Usage } from '../../shared/stream'
+import type { RecoveryReason, Step, Usage } from '../../shared/stream'
 import type { HostEvent, HostInput, SpawnLike, TaskApp } from '../host-protocol'
 import type { ContextUpdate } from '../../shared/context'
 import { isAssistProvider, runAssist } from '../assist'
@@ -199,7 +199,7 @@ export type CtxEmit = {
   message(text: string, opts?: EmitMessageOpts): void
   // A note from the flow itself, not the agent, shown at the foot of the turn.
   notice(text: string): void
-  reprompt(text: string): void
+  reprompt(text: string, recoveryReason?: RecoveryReason): void
   tool(opts: EmitToolOpts): ToolHandle
   group(): GroupHandle
   // The turn's reply text WITHOUT contributing a step. Claude's terminal
@@ -303,7 +303,7 @@ export type Ctx = {
   send(...args: unknown[]): Promise<unknown>
   // A task's public JSON, defaulting to this task. The way a flow reads back
   // its own answered ask.
-  view(id?: string): Promise<unknown>
+  view(id?: string, signal?: AbortSignal): Promise<unknown>
   list(...args: unknown[]): Promise<unknown>
   ride(opts?: RideOpts): Promise<unknown>
   relaunch(...args: unknown[]): Promise<unknown>
@@ -780,7 +780,9 @@ export function createCtxRuntime(
     context: (context) => steps.push({ kind: 'context', context: { ...context }, createdAt: now() }),
     message: (text, opts = {}) => emitMessageAt(text, opts, now()),
     notice: (text) => steps.push({ kind: 'notice', text, createdAt: now() }),
-    reprompt: (text) => steps.push({ kind: 'reprompt', text, createdAt: now() }),
+    reprompt: (text, recoveryReason) => steps.push({
+      kind: 'reprompt', text, createdAt: now(), ...(recoveryReason ? { recoveryReason } : {}),
+    }),
     tool: (opts) => emitToolAt(opts, now()),
     group() {
       const g = { __brand: 'lander.group' } as unknown as GroupHandle
@@ -950,7 +952,7 @@ export function createCtxRuntime(
   // part.
   async function apiCall(
     path: string,
-    init?: { method?: string; body?: unknown; form?: FormData },
+    init?: { method?: string; body?: unknown; form?: FormData; signal?: AbortSignal },
   ): Promise<Record<string, unknown>> {
     if (!api) throw new Error('ctx: LANDER_API is unset; no server to call')
     // BOTH buffers, before every call. This is correctness, not hygiene.
@@ -971,6 +973,7 @@ export function createCtxRuntime(
     flushState()
     const res = await fetch(`${api}/api/${apiProject}${path}`, {
       method: init?.method ?? 'GET',
+      signal: init?.signal,
       headers: {
         ...(init?.form ? {} : { 'content-type': 'application/json' }),
         ...taskApiHeaders(start.env),
@@ -1109,7 +1112,7 @@ export function createCtxRuntime(
     // Reads a task through the public API — including this one, which is how a
     // flow reads back its own answered ask (publicTask passes `items` through
     // untouched, and an AskItem carries state/answer).
-    view: (id) => apiCall(`/tasks/${id ?? apiTask}`),
+    view: (id, signal) => apiCall(`/tasks/${id ?? apiTask}`, { signal }),
     list: notImplemented('list'),
     ride: (opts) =>
       apiCall(`/tasks/${apiTask}/ride`, {

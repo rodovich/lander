@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import {
   addUsage,
   codexTurnUsage,
+  createRecovery,
   diffEdits,
   fullToolInput,
   prepareUserMessagePrompt,
@@ -425,6 +426,7 @@ export function makeFlow({
       let conversation = sessionId
       let message = prompt
       let liveUsage: Usage | undefined
+      const recover = createRecovery(ctx)
       const cliVersion = version && await version
       if (cliVersion) ctx.emit.meter({ cliVersion })
       for (let first = true; ; first = false) {
@@ -439,12 +441,20 @@ export function makeFlow({
         if (first && run.producedOutput) commitDelivered()
         // agy ends the turn at a call no rule covers instead of letting the
         // agent carry on without it, so tell the agent and let it choose.
-        if (run.refusals.length > 0 && !run.terminalError && !ctx.signal.aborted && run.conversationId) {
-          conversation = run.conversationId
-          message = agyRepromptMessage(run.refusals)
-          liveUsage = run.liveUsage
-          ctx.emit.reprompt(message)
-          continue
+        if (run.refusals.length > 0 && !run.terminalError && run.conversationId) {
+          const prompt = agyRepromptMessage(run.refusals)
+          const rules = run.refusals.map((r) => r.in === 'turn' ? r.rule : undefined)
+          if (await recover({
+            reason: 'permission-refused',
+            prompt,
+            blockers: rules.every((rule) => rule !== undefined) ? rules : undefined,
+            interruption: 'Antigravity ended the turn after a permission refusal.',
+          })) {
+            conversation = run.conversationId
+            message = prompt
+            liveUsage = run.liveUsage
+            continue
+          }
         }
         return {
           exitCode: run.exitCode === 0 && run.terminalError ? 1 : run.exitCode,
@@ -458,7 +468,7 @@ export function makeFlow({
 // One refused call, as far as lander can identify it. `seen` is set when the
 // call's own result already told the agent it was refused.
 export type AgyRefusal =
-  | { in: 'turn'; tool: string; input: string; seen: boolean }
+  | { in: 'turn'; tool: string; input: string; seen: boolean; rule?: string }
   | { in: 'subagent'; action: string; conversation: string }
   | { in: 'unknown'; action: string }
 
@@ -543,6 +553,7 @@ async function reduceAgy(
       name: string
       input: string
       action?: string
+      rule?: string
       denied?: boolean
       blocked?: boolean
     }
@@ -682,7 +693,7 @@ async function reduceAgy(
             ...(ruleInfo ? { rule: ruleInfo.rule } : {}),
             group: responseGroup,
           })
-          entry = { handle, name, input: call.input, action: ruleInfo?.action }
+          entry = { handle, name, input: call.input, action: ruleInfo?.action, rule: ruleInfo?.rule }
           tools.set(event.step_index, entry)
         }
         lastToolAt = Date.now()
@@ -766,7 +777,9 @@ async function reduceAgy(
       if (target) {
         target.blocked = true
         target.handle.result({ blocked: true })
-        refusals.push({ in: 'turn', tool: target.name, input: target.input, seen: !!target.denied })
+        refusals.push({
+          in: 'turn', tool: target.name, input: target.input, seen: !!target.denied, rule: target.rule,
+        })
       } else if (subagents.length > subagentActions.length) {
         ctx.emit.notice(`Antigravity refused a ${name} call in a subagent.`)
         subagentActions.push(name)

@@ -5,7 +5,7 @@
 // server Task type (index.ts passes its Task, which satisfies these shapes).
 
 import path from 'node:path'
-import type { Step, Usage } from '../shared/stream'
+import type { RecoveryReason, Step, Usage } from '../shared/stream'
 import type { Attachment } from './attachments'
 import type { RevivedMarker, ScheduledRide } from './protocol'
 import type { ContextAction, ContextDetails } from '../shared/context'
@@ -523,6 +523,7 @@ export type NoticeItem = ItemCommon & {
 export type RepromptItem = ItemCommon & {
   kind: 'reprompt'
   text: string
+  recoveryReason?: RecoveryReason
 }
 
 export type Item =

@@ -68,20 +68,24 @@ describe('applyUpdate', () => {
       ['message', 'Reply'],
     ])
   })
-  it('records a reprompt as its own item between the prose around it', () => {
+  it('records a reprompt and its optional reason between the surrounding prose', () => {
     const t = task()
     applyUpdate(t, update({
       steps: [
         step({ text: 'Before' }),
+        step({ kind: 'reprompt', text: 'Background work stopped.', recoveryReason: 'background-wait-limit' }),
         step({ kind: 'reprompt', text: 'Your call was refused.' }),
         step({ text: 'After' }),
       ],
     }))
     expect(rideItems(t).map((it) => [it.kind, 'text' in it ? it.text : undefined])).toEqual([
       ['message', 'Before'],
+      ['reprompt', 'Background work stopped.'],
       ['reprompt', 'Your call was refused.'],
       ['message', 'After'],
     ])
+    expect(rideItems(t)[1]).toHaveProperty('recoveryReason', 'background-wait-limit')
+    expect(rideItems(t)[2]).not.toHaveProperty('recoveryReason')
   })
   it('appends a flow item for a text step to the open ride, creating no message array', () => {
     const t = task()

@@ -116,7 +116,10 @@ export async function driveFlow(
   let captured: TurnResult = { exitCode: 0 }
   const turn = runtime.runTurn({
     async onTurn(ctx) {
-      captured = await flow.onTurn(ctx)
+      captured = await flow.onTurn({
+        ...ctx,
+        view: async () => ({ status: 'riding' }),
+      })
       return captured
     },
   })

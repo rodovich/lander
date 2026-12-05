@@ -253,30 +253,65 @@ describe('claude thread identity', () => {
     }
     const waits = (events: HostEvent[]) =>
       events.flatMap((e) => (e.kind === 'waiting' ? [e.until] : []))
+    const warning = (ending: string) =>
+      `Background tasks still running ${ending} Set CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 to wait indefinitely.\n`
 
     it.each([
       ['10m after the last turn (subagent "RSpec fixes"); stopping them.', true],
       ['after 600s; terminating.', true],
       ['after the reply; waiting for them.', false],
-    ])('reports only a shutdown warning: %s', async (ending, stopped) => {
+    ])('resumes only on a shutdown warning: %s', async (ending, stopped) => {
       const g: Golden = {
         name: 'background work after a successful reply',
         chunks: [[lines.init, lines.result]],
-        stderrChunks: [
-          `Background tasks still running ${ending} Set CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 to wait indefinitely.\n`,
-        ],
+        stderrChunks: [warning(ending)],
+        later: [{ chunks: [[lines.init, '{"type":"result","result":"Recovered."}']] }],
         start: {},
       }
       const flow = await driveFlow(g, claudeFlow())
       const task = applyEvents(goldenInput(g).start, flow.events)
+      expect(flow.spawns).toHaveLength(stopped ? 2 : 1)
+      expect(flow.events.filter((e) => e.kind === 'done')).toHaveLength(1)
       expect(task.rides).toEqual([expect.objectContaining({ outcome: 'done' })])
       expect(task.items).toEqual([
         expect.objectContaining({ kind: 'message', text: 'ok' }),
-        ...(stopped ? [expect.objectContaining({
-          kind: 'notice',
-          text: 'Claude Code stopped unfinished background work after reaching its wait limit.',
-        })] : []),
+        ...(stopped ? [
+          expect.objectContaining({
+            kind: 'reprompt', recoveryReason: 'background-wait-limit', text: flow.spawns[1].args.at(-1),
+          }),
+          expect.objectContaining({ kind: 'message', text: 'Recovered.' }),
+        ] : []),
       ])
+      if (stopped) expect(flow.spawns[1].args.slice(0, 2)).toEqual(['--resume', MINTED])
+    })
+
+    it('preserves both processes’ usage and stops after a repeated wait limit', async () => {
+      const result = (text: string, input: number, cumulativeCost: number, cumulativeTokens: number) =>
+        JSON.stringify({
+          type: 'result', result: text,
+          usage: { input_tokens: input },
+          total_cost_usd: cumulativeCost, modelUsage: { m: { inputTokens: cumulativeTokens } },
+        })
+      const stderrChunks = [warning('10m after the last turn (subagent "work"); stopping them.')]
+      const g: Golden = {
+        name: 'repeated background wait limit',
+        chunks: [[lines.init, lines.bash, lines.started, lines.live, result('Waiting.', 10, 0.08, 105)]],
+        stderrChunks,
+        later: [{ chunks: [[lines.init, result('Still waiting.', 15, 0.11, 120)]], stderrChunks }],
+        start: { flowState: { sessionId: 'existing', sessionTotals: { costUsd: 0.05, tokens: 95 } } },
+      }
+      const flow = await driveFlow(g, claudeFlow())
+      const task = applyEvents(goldenInput(g).start, flow.events)
+      expect(flow.spawns.map((s) => s.args.slice(0, 2))).toEqual([
+        ['--resume', 'existing'], ['--resume', 'existing'],
+      ])
+      expect(waits(flow.events)).toEqual([Date.parse(FIXED_NOW) + 45_000, null])
+      expect(task.rides).toEqual([expect.objectContaining({
+        outcome: 'done', usage: expect.objectContaining({ input: 25, costUsd: 0.06, sessionCostUsd: 0.11 }),
+      })])
+      expect(task.items).toContainEqual(expect.objectContaining({
+        kind: 'notice', text: expect.stringContaining('Lander stopped automatic recovery'),
+      }))
     })
 
     it('reports the latest deadline while waiting, and clears it once the work ends', async () => {

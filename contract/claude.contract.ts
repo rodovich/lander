@@ -55,7 +55,7 @@ describe.skipIf(!VERSION)(`claude contract (${VERSION})`, () => {
     expect(turn.result).toMatchObject({ exitCode: 1, cause: 'session-lost' })
   })
 
-  it('shows when the CLI stops background work after a successful reply', async () => {
+  it('resumes the session when the CLI stops its background work', async () => {
     const turn = await driveLive(flow, {
       root: scratchDir({ git: true }),
       allow: ['Agent', 'Bash(sleep *)'],
@@ -63,16 +63,17 @@ describe.skipIf(!VERSION)(`claude contract (${VERSION})`, () => {
       prompt:
         'Start one background Agent with run_in_background=true. Tell it to run Bash sleep 90 ' +
         'and then report that it finished. Once the Agent launches, reply with exactly ' +
-        '"Background work started." and end your turn without waiting or using any other tools.',
+        '"Background work started." and end your turn without waiting or using any other tools. ' +
+        'If Lander resumes you because it stopped, reply with exactly "Recovery reached." and use no tools.',
     })
-    expect(turn.result.exitCode).toBe(0)
-    expect(turn.result.stderr, 'Claude must hit the background wait limit in this probe')
-      .toContain('Set CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0')
+    expect(turn.result.exitCode, turn.result.stderr).toBe(0)
     expect(turn.ride.outcome).toBe('done')
     expect(replyText(turn)).toContain('Background work started.')
+    expect(replyText(turn)).toContain('Recovery reached.')
     expect(turn.task.items).toContainEqual(expect.objectContaining({
-      kind: 'notice',
-      text: 'Claude Code stopped unfinished background work after reaching its wait limit.',
+      kind: 'reprompt',
+      recoveryReason: 'background-wait-limit',
+      rideId: turn.ride.id,
     }))
   })
 
