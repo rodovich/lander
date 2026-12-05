@@ -32,6 +32,8 @@ export type HostEvent =
   // See CtxEmit.waiting. The supervisor's idle watchdog reads the deadline; the
   // server is sent only whether there is one (WaitingMessage).
   | { kind: 'waiting'; until: number | null }
+  // See CtxEmit.commandRunning. Read only by the idle watchdog.
+  | { kind: 'command-running'; running: boolean }
   // A NATURAL done — the agent completed, errored, or its stream folded a
   // terminalError. Interrupt and idle-kill dones are synthesized by the supervisor,
   // not emitted here (this executor's `done` is dropped by the settle-once gate

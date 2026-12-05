@@ -250,6 +250,50 @@ describe('daemon run manager', () => {
     }
   })
 
+  describe('a flow reporting a command running', () => {
+    const running = (host: FakeHost, on: boolean) =>
+      push(host, { kind: 'command-running', running: on })
+
+    it('stays silent up to the command window, then is stopped', () => {
+      vi.useFakeTimers()
+      try {
+        const h = harness({ idleWindowMs: 50, commandWindowMs: 500 })
+        h.manager.startRun(makeStart())
+        const host = h.hosts[0]
+        running(host, true)
+
+        vi.advanceTimersByTime(499)
+        expect(host.kill).not.toHaveBeenCalled()
+        vi.advanceTimersByTime(1)
+        expect(host.kill).toHaveBeenCalledWith('SIGTERM')
+
+        host.emit('close', 137)
+        expect(h.messages.at(-1)).toMatchObject({ cause: 'idle-timeout', idleMs: 500 })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('returns to the idle window once the command ends', () => {
+      vi.useFakeTimers()
+      try {
+        const h = harness({ idleWindowMs: 50, commandWindowMs: 500 })
+        h.manager.startRun(makeStart())
+        const host = h.hosts[0]
+        running(host, true)
+        vi.advanceTimersByTime(200)
+        running(host, false)
+
+        vi.advanceTimersByTime(49)
+        expect(host.kill).not.toHaveBeenCalled()
+        vi.advanceTimersByTime(1)
+        expect(host.kill).toHaveBeenCalledWith('SIGTERM')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
   describe('a flow waiting on background work', () => {
     const MINUTE = 60_000
     const wait = (host: FakeHost, until: number | null) => push(host, { kind: 'waiting', until })

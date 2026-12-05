@@ -260,3 +260,8 @@ reads the log again at exit for permission refusals and any model label that
 appeared later.
 Usage is cumulative across a conversation and is differenced per turn as for
 Codex. A `checkpoint` step is agy's context compaction, shown as a context item.
+
+agy puts no time limit on a `run_command`, and streams nothing between the
+step's start and its end. While one is running, the flow reports it with
+`ctx.emit.commandRunning`, and the daemon's idle window stretches from 15
+minutes to an hour.

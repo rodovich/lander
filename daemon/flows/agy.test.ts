@@ -314,6 +314,22 @@ it('shows a command\'s output without agy\'s exit-code header, and fails it on a
   ])
 })
 
+it('reports a command running from its start until the last one ends', async () => {
+  const g = fixture([[
+    toolStep(1, 'run_command', { CommandLine: 'bun run build' }, { state: 'ACTIVE' }),
+    toolStep(2, 'run_command', { CommandLine: 'bun run bench' }, { state: 'ACTIVE' }),
+    toolStep(3, 'view_file', { AbsolutePath: '/repo/a.ts' }, { state: 'ACTIVE' }),
+    toolStep(1, 'run_command'),
+    toolStep(2, 'run_command'),
+    toolStep(4, 'run_command', { CommandLine: 'sleep 999' }, { state: 'ACTIVE' }),
+    result(),
+  ]])
+  const driven = await driveFlow(g, flow())
+  expect(
+    driven.events.flatMap((e) => e.kind === 'command-running' ? [e.running] : []),
+  ).toEqual([true, false, true, false])
+})
+
 it('formats tool inputs, permission rules, file-edit diffs, subagent summaries, and truncated outputs', async () => {
   const g = fixture([[
     toolStep(1, 'run_command', { CommandLine: 'npm test\nnpm run typecheck' }, { state: 'ACTIVE' }),

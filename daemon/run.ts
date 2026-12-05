@@ -134,6 +134,8 @@ export type RunManagerOptions = {
   stopGraceMs?: number
   // How long a run may go without host output before it is stopped.
   idleWindowMs?: number
+  // The same, while the flow reports a command running.
+  commandWindowMs?: number
 }
 
 // The Claude CLI moves a foreground Bash command to the background at 600s and
@@ -141,6 +143,10 @@ export type RunManagerOptions = {
 // first, so it has to stay above 600s. Past that it is a policy call: how long
 // a stalled model, API call or tool may hold a ride before the user is told.
 const DEFAULT_IDLE_WINDOW_MS = 15 * 60_000
+
+// Builds and benchmarks can run quietly for well over the idle window. This
+// bounds how long a hung command can stay silent before the run is stopped.
+const DEFAULT_COMMAND_WINDOW_MS = 60 * 60_000
 
 const DEFAULT_RUN_BUFFER_TTL_MS = 120_000
 
@@ -189,6 +195,7 @@ export function createRunManager({
   onEmpty = () => {},
   stopGraceMs = 2 * HOST_STOP_GRACE_MS,
   idleWindowMs = DEFAULT_IDLE_WINDOW_MS,
+  commandWindowMs = DEFAULT_COMMAND_WINDOW_MS,
 }: RunManagerOptions): RunManager {
   const runs = new Map<string, Run>()
   // Runs interrupted during the async pre-spawn window (attachment
@@ -373,13 +380,15 @@ export function createRunManager({
     // host output and, on fire, stops the host.
     let timer: ReturnType<typeof setTimeout> | undefined
     let waitingUntil: number | null = null
+    let commandRunning = false
     let armedWindowMs = idleWindowMs
     const arm = () => {
       if (timer) clearTimeout(timer)
+      const windowMs = commandRunning ? commandWindowMs : idleWindowMs
       armedWindowMs =
         waitingUntil === null
-          ? idleWindowMs
-          : Math.max(idleWindowMs, waitingUntil + WAIT_GRACE_MS - Date.now())
+          ? windowMs
+          : Math.max(windowMs, waitingUntil + WAIT_GRACE_MS - Date.now())
       timer = setTimeout(() => stopHost('idle-timeout'), armedWindowMs)
       timer.unref?.()
     }
@@ -543,6 +552,10 @@ export function createRunManager({
           send(patch)
           break
         }
+        case 'command-running':
+          commandRunning = event.running
+          if (!stopReason) arm()
+          break
         case 'waiting': {
           waitingUntil = event.until
           if (!stopReason) arm()

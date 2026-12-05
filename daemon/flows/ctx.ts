@@ -215,6 +215,9 @@ export type CtxEmit = {
   // nothing with a known limit is pending. Unlike the batched outputs, it goes
   // out at once, and the server is told only whether there is a deadline.
   waiting(until: number | null): void
+  // Whether the agent has a command running that its CLI sets no time limit on,
+  // so the run may go quiet until it ends. Goes out at once, like `waiting`.
+  commandRunning(running: boolean): void
   // The provider has recorded this turn's user message in its session, so a
   // retry after a failure should nudge the session rather than send the message
   // again. Call it at the earliest stream event that implies the record exists.
@@ -481,6 +484,7 @@ export function createCtxRuntime(
   let committed = false
   let committedChanged = false
   let waitingUntil: number | null = null
+  let commandRunning = false
 
   function flush(): void {
     // The empty-batch rule: a chunk that reduced to nothing puts nothing on the
@@ -809,6 +813,11 @@ export function createCtxRuntime(
       if (until === waitingUntil) return
       waitingUntil = until
       emitEvent({ kind: 'waiting', until })
+    },
+    commandRunning(running) {
+      if (running === commandRunning) return
+      commandRunning = running
+      emitEvent({ kind: 'command-running', running })
     },
     committed() {
       if (!committed) committed = committedChanged = true

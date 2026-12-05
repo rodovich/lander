@@ -234,7 +234,10 @@ the reload can land mid-turn on a riding task.
 ## Run idle timeout
 
 The daemon's run manager (`daemon/run.ts`) stops a run that goes 15 minutes
-without host stdout or stderr, and reports the kill on its `done`.
+without host stdout or stderr, and reports the kill on its `done`. A flow can
+stretch the window: `ctx.emit.waiting` gives a deadline for background work, and
+`ctx.emit.commandRunning` allows an hour while a command with no limit of its
+own is running.
 
 The watchdog measures wall-clock silence, and the loop clock counts time the Mac
 spent asleep — so a machine that sleeps under a live turn hands the watchdog a run

@@ -559,6 +559,9 @@ async function reduceAgy(
     }
   >()
   const texts = new Map<number, string>()
+  // agy puts no time limit on a run_command and streams nothing between its
+  // start and its end.
+  const runningCommands = new Set<number>()
   // Each agent_response step is one model call, and the tool steps after it are
   // the calls it made, so a response's step index marks one inference.
   const responseGroups = new Map<number, GroupHandle>()
@@ -697,6 +700,11 @@ async function reduceAgy(
           tools.set(event.step_index, entry)
         }
         lastToolAt = Date.now()
+        if (entry.name === 'run_command') {
+          if (event.state === 'ACTIVE') runningCommands.add(event.step_index)
+          else runningCommands.delete(event.step_index)
+          ctx.emit.commandRunning(runningCommands.size > 0)
+        }
         if (event.state !== 'ACTIVE') {
           const command = entry.name === 'run_command' && info?.output !== undefined
             ? agyCommandResult(info.output)
@@ -743,6 +751,9 @@ async function reduceAgy(
   }
   flushCheckpoint()
   flushText()
+  // agy's output has ended, so none of its commands still run, and after a
+  // refusal onTurn starts agy again in the same ride.
+  ctx.emit.commandRunning(false)
   const exitCode = await child.exit
   await collectStderr
   const log = readRunLog() ?? ''
