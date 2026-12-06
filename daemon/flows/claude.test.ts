@@ -110,9 +110,9 @@ describe('Claude flow', () => {
     })
     const systemPrompt = launch.args[launch.args.indexOf('--append-system-prompt') + 1]
     expect(systemPrompt).toContain(
-      'This task works in a git worktree lander created for it at `/repo/.worktrees/t1`',
+      'This task runs in a git worktree lander created for it at `/repo/.worktrees/t1`',
     )
-    expect(systemPrompt).toContain('Commit on a branch you create')
+    expect(systemPrompt).toContain('Commit here on a branch you create')
     // Spawned in the checkout, so acceptEdits covers it and nothing else.
     expect(launch.cwd).toBe(wt)
 

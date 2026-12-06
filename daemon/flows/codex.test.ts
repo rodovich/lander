@@ -147,7 +147,7 @@ describe('Codex flow launch', () => {
     expect(joined).not.toContain('workspace_roots={"/repo"=true}')
     expect(launch.args.slice(-4, -2)).toEqual(['--cd', wt])
     expect(launch.args.at(-1)).toContain(
-      'This task works in a git worktree lander created for it at `/repo/.worktrees/t1`',
+      'This task runs in a git worktree lander created for it at `/repo/.worktrees/t1`',
     )
 
     const outside = await runCodex({

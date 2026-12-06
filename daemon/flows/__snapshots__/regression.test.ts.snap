@@ -40,7 +40,7 @@ exports[`claude transcript regressions > a task checkout is the launch dir, snap
 - Don't detach a command to escape these limits: lander can neither stop it nor wake you when it ends.
 - In a subagent, run long commands in the foreground instead, in pieces that each finish within the 10-minute Bash timeout. Ending its turn ends a subagent: nothing wakes it when a background command finishes, and the command is killed when the task's turn ends.
 
-This task works in a git worktree lander created for it at \`/repo/.worktrees/task-1\`, starting detached at whatever the project's main checkout (\`/repo\`) had checked out. Commit on a branch you create, and switch branches here rather than making another worktree: lander removes this worktree when the task is landed or archived, and leaves branches alone. Managed tasks you launch share this worktree; pass \`--worktree\` to \`lander launch\` if one needs another branch or commit checked out, or will edit files that you or its siblings are editing.",
+This task runs in a git worktree lander created for it at \`/repo/.worktrees/task-1\`, starting detached at whatever the project's main checkout (\`/repo\`) had checked out. Work here inside this worktree. Switch to other heads here as needed. Commit here on a branch you create. Do not create additional source trees for the repo. Managed tasks you launch share this worktree; pass \`--worktree\` to \`lander launch\` if one needs another branch or commit checked out, or will edit files that you or its siblings are editing.",
         "--output-format",
         "stream-json",
         "--verbose",

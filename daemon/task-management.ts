@@ -50,11 +50,11 @@ export function checkoutNote({
   if (checkout === undefined) return undefined
   if (checkoutShared) return `You are sharing your parent task's worktree at \`${checkout}\`.`
   return (
-    `This task works in a git worktree lander created for it at \`${checkout}\`, ` +
+    `This task runs in a git worktree lander created for it at \`${checkout}\`, ` +
     `starting detached at whatever the project's main checkout (\`${root}\`) had ` +
-    'checked out. Commit on a branch you create, and switch branches here rather ' +
-    'than making another worktree: lander removes this worktree when the task is ' +
-    'landed or archived, and leaves branches alone. Managed tasks you launch share ' +
+    'checked out. Work here inside this worktree. Switch to other heads here as ' +
+    'needed. Commit here on a branch you create. Do not create additional source ' +
+    'trees for the repo. Managed tasks you launch share ' +
     'this worktree; pass `--worktree` to `lander launch` if one needs another branch ' +
     'or commit checked out, or will edit files that you or its siblings are editing.'
   )
