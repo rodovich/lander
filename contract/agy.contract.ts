@@ -341,7 +341,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     expect(turn.task.rides).toHaveLength(1)
   })
 
-  it('finishes a command when it moves to the background, and reports its kill on manage_task', async () => {
+  it('fails a background command when manage_task kills it, and reports the kill on both', async () => {
     const root = testRoot()
     await onGrant(undefined, { projectPath: root, rule: 'command(sleep)' })
     const turn = await driveLive(flow, {
@@ -360,8 +360,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     })[]
     expect(blockedRequests(items)).toEqual([])
     const sleep = items.find((it) => it.kind === 'tool' && it.input === 'sleep 120')
-    expect(sleep).toMatchObject({ status: 'ok' })
-    expect(sleep?.output).toBeUndefined()
+    expect(sleep).toMatchObject({ status: 'failed', output: 'Terminated' })
     const kill = items.find((it) => it.kind === 'tool' && it.name === 'manage_task')
     expect(kill).toMatchObject({ status: 'ok' })
     expect(kill?.output).toContain('cancelled')

@@ -286,7 +286,7 @@ it('reduces the recorded Antigravity stream into a session, tool lifecycle, usag
   expect(driven.result.exitCode).toBe(0)
 })
 
-it('shows a command\'s output without agy\'s exit-code header, and fails it on a non-zero exit', async () => {
+it('shows a command\'s output without agy\'s exit-code header, and fails it on a non-zero exit or termination', async () => {
   const done = (step: number, output: string) =>
     toolStep(step, 'run_command', undefined, { tool_info: { output } })
   const g = fixture([[
@@ -298,6 +298,9 @@ it('shows a command\'s output without agy\'s exit-code header, and fails it on a
     done(5, 'Created At: 2026-11-10T13:06:08-06:00\nCompleted At: 2026-11-10T13:06:10-06:00\nCommand exited with code 3.\n\nCommand output:\nexit-probe\r\n'),
     done(6, 'Created At: 2026-11-10T13:06:18-06:00\nCompleted At: 2026-11-10T13:06:18-06:00\nCommand exited with code 0.\n\nNo output from the command.'),
     done(7, 'The tool\'s output was truncated due to being too long. You can find the full output in a file at file:///brain/c/.system_generated/steps/6/output.txt.\n\nHere is a preview with the middle of the output truncated:\nCreated At: 2026-11-10T13:06:24-06:00\nCompleted At: 2026-11-10T13:06:25-06:00\nCommand exited with code 0.\n\nCommand output:\n1\r\n2\r\n3\r\n4\r\n\n<truncated 19049 of 28939 bytes from the middle of the output>\n\n5000\r\n'),
+    // a command killed after it moved to the background
+    done(8, 'Command was terminated by signal or canceled.\n\nNo output from the command.'),
+    done(9, 'Command was terminated by signal or canceled.\n\nCommand output:\npartial\r\n'),
     result(),
   ]])
   const driven = await driveFlow(g, flow())
@@ -311,6 +314,8 @@ it('shows a command\'s output without agy\'s exit-code header, and fails it on a
     ['failed', 'Exit code 3\nexit-probe'],
     ['ok', undefined],
     ['ok', expect.stringMatching(/^1\r\n2\r\n/)],
+    ['failed', 'Terminated'],
+    ['failed', 'Terminated\npartial'],
   ])
 })
 

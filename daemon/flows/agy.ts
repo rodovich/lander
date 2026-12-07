@@ -208,13 +208,16 @@ function agyErrorStep(stderr: string): number | undefined {
 }
 
 // agy streams a command's result only as the text it gives the model, so the
-// exit code has to be read out of it.
+// exit code, or the command's termination, has to be read out of it.
 const COMMAND_RESULT =
-  /^(?:The tool's output was truncated[^\n]*\n\nHere is a preview[^\n]*\n)?(?:Created At: [^\n]*\n)?(?:Completed At: [^\n]*\n)?Command exited with code (\d+)\.\n\n(?:No output from the command\.|Command output:\n([\s\S]*))$/
+  /^(?:The tool's output was truncated[^\n]*\n\nHere is a preview[^\n]*\n)?(?:Created At: [^\n]*\n)?(?:Completed At: [^\n]*\n)?(?:Command exited with code (\d+)|Command was terminated by signal or canceled)\.\n\n(?:No output from the command\.|Command output:\n([\s\S]*))$/
 
-function agyCommandResult(text: string): { exitCode: number; output: string } | undefined {
+function agyCommandResult(text: string): { failed: boolean; output: string } | undefined {
   const m = COMMAND_RESULT.exec(text)
-  return m ? { exitCode: Number(m[1]), output: m[2] ?? '' } : undefined
+  if (!m) return undefined
+  const output = m[2] ?? ''
+  if (m[1] === '0') return { failed: false, output }
+  return { failed: true, output: `${m[1] === undefined ? 'Terminated' : `Exit code ${m[1]}`}\n${output}` }
 }
 
 function readFileIfPresent(file: string): string | undefined {
@@ -710,9 +713,9 @@ async function reduceAgy(
             ? agyCommandResult(info.output)
             : undefined
           const rawOutput = command
-            ? (command.exitCode ? `Exit code ${command.exitCode}\n${command.output}` : command.output) || undefined
+            ? command.output || undefined
             : info?.output ?? info?.error?.message
-          const isError = event.state === 'ERROR' || !!info?.error || !!command?.exitCode
+          const isError = event.state === 'ERROR' || !!info?.error || !!command?.failed
           entry.denied = isError && isAgyDenial(info?.error?.message)
           entry.handle.result({
             ...(rawOutput !== undefined
