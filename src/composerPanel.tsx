@@ -1,6 +1,7 @@
 import { useImperativeHandle, useLayoutEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import { AttachButton } from './attachButton'
+import { pastedTextAttachment } from './attachmentClipboard'
 import {
   insertAttachmentMarkers,
   removeAttachmentMarkers,
@@ -190,7 +191,7 @@ export function ComposerPanel({
           const text = e.clipboardData.getData('text/plain')
           if (shouldAttachPastedText(text)) {
             e.preventDefault()
-            addFiles([new File([text], 'paste.txt', { type: 'text/plain' })], true)
+            addFiles([pastedTextAttachment(text, e.clipboardData)], true)
             return
           }
           // Left to the browser, a paste this handler has read sometimes inserts

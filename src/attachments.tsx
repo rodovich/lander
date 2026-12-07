@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { loadAttachment } from './api'
+import { copyAttachmentText } from './attachmentClipboard'
 import { formatBytes } from './format'
 import { Markdown } from './markdown'
 import { Modal } from './modal'
@@ -463,7 +464,10 @@ export function FilePreviewModal({
           preview.blob.type === 'image/png' ? preview.blob : toPng(preview.objectUrl!)
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
       } else {
-        await navigator.clipboard.writeText(await preview.blob.text())
+        const text = preview.text !== null && !preview.truncated
+          ? preview.text
+          : await preview.blob.text()
+        await copyAttachmentText(text, preview.text !== null ? file.mime : undefined)
       }
       setCopied(true)
       copyTimer.current = setTimeout(() => setCopied(false), 1500)
