@@ -305,7 +305,7 @@ describe('claude thread identity', () => {
       if (stopped) expect(flow.spawns[1].args.slice(0, 2)).toEqual(['--resume', MINTED])
     })
 
-    it('preserves both processes’ usage and stops after a repeated wait limit', async () => {
+    it('preserves usage across repeated wait-limit recoveries until the turn finishes', async () => {
       const result = (text: string, input: number, cumulativeCost: number, cumulativeTokens: number) =>
         JSON.stringify({
           type: 'result', result: text,
@@ -317,21 +317,23 @@ describe('claude thread identity', () => {
         name: 'repeated background wait limit',
         chunks: [[lines.init, lines.bash, lines.started, lines.live, result('Waiting.', 10, 0.08, 105)]],
         stderrChunks,
-        later: [{ chunks: [[lines.init, result('Still waiting.', 15, 0.11, 120)]], stderrChunks }],
+        later: [
+          { chunks: [[lines.init, result('Still waiting.', 15, 0.11, 120)]], stderrChunks },
+          { chunks: [[lines.init, result('Finished.', 20, 0.14, 140)]] },
+        ],
         start: { flowState: { sessionId: 'existing', sessionTotals: { costUsd: 0.05, tokens: 95 } } },
       }
       const flow = await driveFlow(g, claudeFlow())
       const task = applyEvents(goldenInput(g).start, flow.events)
       expect(flow.spawns.map((s) => s.args.slice(0, 2))).toEqual([
-        ['--resume', 'existing'], ['--resume', 'existing'],
+        ['--resume', 'existing'], ['--resume', 'existing'], ['--resume', 'existing'],
       ])
       expect(waits(flow.events)).toEqual([Date.parse(FIXED_NOW) + 45_000, null])
       expect(task.rides).toEqual([expect.objectContaining({
-        outcome: 'done', usage: expect.objectContaining({ input: 25, costUsd: 0.06, sessionCostUsd: 0.11 }),
+        outcome: 'done', usage: expect.objectContaining({ input: 45, costUsd: expect.closeTo(0.09), sessionCostUsd: 0.14 }),
       })])
-      expect(task.items).toContainEqual(expect.objectContaining({
-        kind: 'notice', text: expect.stringContaining('Lander stopped automatic recovery'),
-      }))
+      expect(task.items).toContainEqual(expect.objectContaining({ kind: 'message', text: 'Finished.' }))
+      expect((task.items as { kind: string }[]).filter((it) => it.kind === 'reprompt')).toHaveLength(2)
     })
 
     it('reports the latest deadline while waiting, and clears it once the work ends', async () => {

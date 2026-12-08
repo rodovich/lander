@@ -750,7 +750,7 @@ it('marks refused tool calls blocked from their denial error or agy\'s log, pres
   }
 })
 
-it('prompts the agent again for new refusals and stops on a repeated blocker', async () => {
+it('prompts the agent again with only what it can\'t see, for as long as agy keeps refusing', async () => {
   const calls: { url: string; method: string }[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, method: init?.method ?? 'GET' })
@@ -792,17 +792,14 @@ it('prompts the agent again for new refusals and stops on a repeated blocker', a
 
     const persistent = fixture([denied(1, 'git push', {})])
     persistent.start = g.start
+    const laterSteps = [4, 6, 8, 10]
     persistent.later = [
-      { chunks: [denied(2, 'gh pr create', {})] },
-      { chunks: [denied(3, 'git push', {})] },
+      ...laterSteps.map((step) => ({ chunks: [denied(step, 'git push', {})] })),
+      { chunks: [[result({ response: 'I need permission to push.', usage: {} })]] },
     ]
-    const log = [1, 2, 3].map((step) => refusalLine('conv-r', step)).join('')
+    const log = [1, ...laterSteps].map((step) => refusalLine('conv-r', step)).join('')
     const drivenPersistent = await driveFlow(persistent, flow(undefined, log))
-    expect(drivenPersistent.spawns).toHaveLength(3)
-    const persistentTask = applyEvents(goldenInput(persistent).start, drivenPersistent.events)
-    expect(persistentTask.items).toContainEqual(expect.objectContaining({
-      kind: 'notice', text: expect.stringContaining('stopped automatic recovery'),
-    }))
+    expect(drivenPersistent.spawns).toHaveLength(6)
     expect(calls).toEqual([])
   } finally {
     vi.unstubAllGlobals()

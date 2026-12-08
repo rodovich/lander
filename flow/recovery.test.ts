@@ -14,12 +14,13 @@ function harness() {
   return { abort, emit, view, recover: createRecovery({ signal: abort.signal, emit, view }) }
 }
 
-it('gives an unidentified blocker one recovery', async () => {
+it('recovers repeatedly while the task stays riding', async () => {
   const { recover, emit } = harness()
   expect(await recover(attempt)).toBe(true)
-  expect(await recover({ ...attempt, blockers: ['identified later'] })).toBe(false)
-  expect(emit.reprompt).toHaveBeenCalledExactlyOnceWith(attempt.prompt, attempt.reason)
-  expect(emit.notice).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('could not identify a new blocker'))
+  expect(await recover(attempt)).toBe(true)
+  expect(await recover(attempt)).toBe(true)
+  expect(emit.reprompt.mock.calls).toEqual(Array(3).fill([attempt.prompt, attempt.reason]))
+  expect(emit.notice).not.toHaveBeenCalled()
 })
 
 it.each([

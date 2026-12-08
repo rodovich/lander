@@ -446,11 +446,9 @@ export function makeFlow({
         // agent carry on without it, so tell the agent and let it choose.
         if (run.refusals.length > 0 && !run.terminalError && run.conversationId) {
           const prompt = agyRepromptMessage(run.refusals)
-          const rules = run.refusals.map((r) => r.in === 'turn' ? r.rule : undefined)
           if (await recover({
             reason: 'permission-refused',
             prompt,
-            blockers: rules.every((rule) => rule !== undefined) ? rules : undefined,
             interruption: 'Antigravity ended the turn after a permission refusal.',
           })) {
             conversation = run.conversationId
@@ -471,7 +469,7 @@ export function makeFlow({
 // One refused call, as far as lander can identify it. `seen` is set when the
 // call's own result already told the agent it was refused.
 export type AgyRefusal =
-  | { in: 'turn'; tool: string; input: string; seen: boolean; rule?: string }
+  | { in: 'turn'; tool: string; input: string; seen: boolean }
   | { in: 'subagent'; action: string; conversation: string }
   | { in: 'unknown'; action: string }
 
@@ -556,7 +554,6 @@ async function reduceAgy(
       name: string
       input: string
       action?: string
-      rule?: string
       denied?: boolean
       blocked?: boolean
     }
@@ -699,7 +696,7 @@ async function reduceAgy(
             ...(ruleInfo ? { rule: ruleInfo.rule } : {}),
             group: responseGroup,
           })
-          entry = { handle, name, input: call.input, action: ruleInfo?.action, rule: ruleInfo?.rule }
+          entry = { handle, name, input: call.input, action: ruleInfo?.action }
           tools.set(event.step_index, entry)
         }
         lastToolAt = Date.now()
@@ -792,7 +789,7 @@ async function reduceAgy(
         target.blocked = true
         target.handle.result({ blocked: true })
         refusals.push({
-          in: 'turn', tool: target.name, input: target.input, seen: !!target.denied, rule: target.rule,
+          in: 'turn', tool: target.name, input: target.input, seen: !!target.denied,
         })
       } else if (subagents.length > subagentActions.length) {
         ctx.emit.notice(`Antigravity refused a ${name} call in a subagent.`)
