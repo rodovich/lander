@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { makeFlow } from '../daemon/flows/claude'
+import type { Item } from '../server/tasks'
 import {
   TASK_PROMPT,
   cliVersion,
@@ -44,6 +45,36 @@ describe.skipIf(!VERSION)(`claude contract (${VERSION})`, () => {
     expect(typeof sessionId).toBe('string')
     expect(second.task.flowState?.sessionId).toBe(sessionId)
     expect(replyText(second)).toContain('PLUM-7')
+  })
+
+  it('nests a resumed subagent’s reply under the current SendMessage call', async () => {
+    const root = scratchDir({ git: true })
+    const started = await driveLive(flow, {
+      root,
+      allow: ['Agent'],
+      prompt: 'Call Agent once to start a foreground general-purpose subagent. Ask it to reply ' +
+        'FIRST_WORKER_MARKER and use no tools. After it finishes, report only WORKER_ID=<its actual agent ID>.',
+    })
+    expect(started.result.exitCode, started.result.stderr).toBe(0)
+    const workerId = replyText(started).match(/WORKER_ID\s*=\s*[`'"]?([\w-]+)/)?.[1]
+    expect(workerId).toBeDefined()
+
+    const resumed = await driveLive(flow, {
+      root,
+      prior: started.task,
+      allow: ['ToolSearch', 'SendMessage'],
+      prompt: `Resume subagent ${workerId} with SendMessage. Ask it to join the three words ` +
+        'RESUMED, WORKER, and MARKER with underscores and reply with that alone. Wait for it to finish. ' +
+        'In your own response say only PARENT_DONE. Do not launch a new agent or repeat the worker output.',
+    })
+    expect(resumed.result.exitCode, resumed.result.stderr).toBe(0)
+    const items = resumed.task.items as Item[]
+    const send = items.find((item) => item.kind === 'tool' && item.name === 'SendMessage')
+    expect(send).toBeDefined()
+    const messages = items.filter((item) => item.kind === 'message').filter((item) => item.role === 'flow')
+    const reports = messages.filter((item) => /\bRESUMED_WORKER_MARKER\b/.test(item.text))
+    expect(reports.map((item) => item.parentId)).toEqual([send?.id])
+    expect(messages.some((item) => /\bPARENT_DONE\b/.test(item.text) && !item.parentId)).toBe(true)
   })
 
   it('reports the session lost when asked to resume one the CLI does not have', async () => {

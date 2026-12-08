@@ -52,6 +52,7 @@ export function reduceStreamLine(
   at: string,
 ): {
   steps: Step[]
+  agentId?: string
   finalText?: string
   blockedIds?: string[]
   usage?: Usage
@@ -111,6 +112,7 @@ export function reduceStreamLine(
     return { steps: [] }
   }
   const steps: Step[] = []
+  const agentId = typeof ev.agent_id === 'string' ? ev.agent_id : undefined
   let finalText: string | undefined
   let blockedIds: string[] | undefined
   let usage: Usage | undefined
@@ -170,6 +172,7 @@ export function reduceStreamLine(
       typeof ev.message.id === 'string' ? ev.message.id : undefined
     const parentToolUseId =
       typeof ev.parent_tool_use_id === 'string' ? ev.parent_tool_use_id : undefined
+    const isMainAgent = !parentToolUseId && !agentId
     for (const block of ev.message.content) {
       if (block.type === 'text' && block.text) {
         steps.push({
@@ -181,8 +184,8 @@ export function reduceStreamLine(
         })
         // Only the main agent's text is the turn's reply; a subagent's prose stays
         // inside its own trace and must not overwrite the message's reply text.
-        if (!parentToolUseId) finalText = block.text
-        if (!parentToolUseId && ev.is_api_error_message === true)
+        if (isMainAgent) finalText = block.text
+        if (isMainAgent && ev.is_api_error_message === true)
           apiError = block.text
       } else if (block.type === 'tool_use') {
         const input = summarizeToolInput(block.input)
@@ -221,7 +224,7 @@ export function reduceStreamLine(
       // count — a subagent runs its own prompt, whose first inference always
       // misses and would drown out the session's signal.
       const miss = ev.message.diagnostics?.cache_miss_reason
-      if (!parentToolUseId && miss && typeof miss.type === 'string') {
+      if (isMainAgent && miss && typeof miss.type === 'string') {
         usage.cacheMiss = {
           reason: miss.type,
           ...(typeof miss.cache_missed_input_tokens === 'number'
@@ -303,6 +306,7 @@ export function reduceStreamLine(
   }
   return {
     steps,
+    ...(agentId ? { agentId } : {}),
     finalText,
     blockedIds,
     usage,

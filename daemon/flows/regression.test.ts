@@ -6,9 +6,10 @@ vi.mock('node:os', async (original) => ({
 }))
 import { makeFlow as makeClaudeFlow } from './claude'
 import { makeFlow as makeCodexFlow } from './codex'
-import { CLAUDE_GOLDENS } from './claude.goldens'
+import { CLAUDE_GOLDENS, resumedSubagents } from './claude.goldens'
 import { CODEX_GOLDENS } from './codex.goldens'
 import type { HostEvent } from '../host-protocol'
+import type { Item } from '../../server/tasks'
 import { applyEvents } from './testTask'
 import { driveFlow, FIXED_NOW, goldenInput, type Golden } from './testCtx'
 
@@ -163,6 +164,25 @@ describe('claude thread identity', () => {
       .filter((it) => it.kind === 'tool' || (it.kind === 'message' && it.parentId !== undefined) || it.text === 'there are 2')
       .map((it) => `${it.parentId === agent.id ? '  ' : ''}${it.kind} ${it.name ?? it.text}`)
     expect(rows).toEqual(['tool Agent', '  tool Bash', '  message 2', 'message there are 2'])
+  })
+
+  it('nests resumed subagent reports under their respective SendMessage calls', async () => {
+    const flow = await driveFlow(resumedSubagents, claudeFlow())
+    const task = applyEvents(goldenInput(resumedSubagents).start, flow.events) as {
+      items: Item[]
+    }
+    const sends = task.items.filter((item) => item.kind === 'tool').filter((item) => item.name === 'SendMessage')
+    const messages = task.items.filter((item) => item.kind === 'message')
+    expect(sends).toHaveLength(2)
+    const parentInput = (text: string) => {
+      const message = messages.find((item) => item.text === text)
+      return sends.find((item) => item.id === message?.parentId)?.input
+    }
+    expect(parentInput('report a')).toContain('agent_a')
+    expect(parentInput('report b')).toContain('agent_b')
+    const parent = messages.find((item) => item.text === 'parent reply')
+    expect(parent).toBeDefined()
+    expect(parent?.parentId).toBeUndefined()
   })
 
   it('does not re-send an unchanged turn context', async () => {

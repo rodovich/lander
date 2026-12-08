@@ -33,6 +33,26 @@ const toolResult = (
 const result = (over: Record<string, unknown> = {}) =>
   j({ type: 'result', result: 'all done', ...over })
 
+export const resumedSubagents: Golden = {
+  name: 'Claude resumes two subagents from a previous turn',
+  start: { flowState: { sessionId: 'prior-session' } },
+  chunks: [
+    [init(), assistantTools('msg_send', [
+      { type: 'tool_use', id: 'send_a', name: 'SendMessage', input: { to: 'agent_a' } },
+      { type: 'tool_use', id: 'send_b', name: 'SendMessage', input: { to: 'agent_b' } },
+    ])],
+    [
+      j({ type: 'system', subtype: 'task_started', task_id: 'agent_a', tool_use_id: 'send_a' }),
+      toolResult('send_a', 'Resuming agent_a'),
+      j({ type: 'system', subtype: 'task_started', task_id: 'agent_b', tool_use_id: 'send_b' }),
+      toolResult('send_b', 'Resuming agent_b'),
+    ],
+    [assistantText('report b', 'msg_b', { parent_tool_use_id: 'prior_b', agent_id: 'agent_b' })],
+    [assistantText('report a', 'msg_a', { parent_tool_use_id: 'prior_a', agent_id: 'agent_a' })],
+    [assistantText('parent reply', 'msg_parent'), result({ result: 'parent reply' })],
+  ],
+}
+
 export const CLAUDE_GOLDENS: Golden[] = [
   {
     name: 'plain text reply',

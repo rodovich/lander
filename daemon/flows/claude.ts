@@ -164,6 +164,7 @@ export function makeFlow({
 
         // ── Reduce ───────────────────────────────────────────────────────────
         const tools = new Map<string, ToolHandle>()
+        const agentParents = new Map<string, ToolHandle>()
         const groups = new Map<string, GroupHandle>()
         const groupFor = (id: string | undefined): GroupHandle | undefined => {
           if (id === undefined) return undefined
@@ -208,7 +209,16 @@ export function makeFlow({
           if (r.rateLimitResetsAt)
             ctx.emit.meter({ rateLimitResetsAt: r.rateLimitResetsAt })
 
+          if (r.taskStarted) {
+            // A resumed worker's messages still carry the original Agent call's ID.
+            const parent = tools.get(r.taskStarted.toolUseId)
+            if (parent) agentParents.set(r.taskStarted.taskId, parent)
+          }
+
+          const agentParent = r.agentId ? agentParents.get(r.agentId) : undefined
           for (const step of r.steps) {
+            const parent = agentParent ??
+              (step.parentToolUseId ? tools.get(step.parentToolUseId) : undefined)
             if (step.kind === 'context') {
               if (step.context) ctx.emit.context(step.context)
               // Compaction can summarize earlier context blocks away, so the next
@@ -229,22 +239,16 @@ export function makeFlow({
                 ...(groupFor(step.inferenceId) !== undefined
                   ? { group: groupFor(step.inferenceId) }
                   : {}),
-                ...(step.parentToolUseId !== undefined &&
-                tools.get(step.parentToolUseId)
-                  ? { parent: tools.get(step.parentToolUseId) }
-                  : {}),
+                ...(parent ? { parent } : {}),
               })
               if (step.toolUseId !== undefined) tools.set(step.toolUseId, h)
             } else if (step.kind === 'text') {
-              if (step.parentToolUseId === undefined) hasMainText = true
+              if (step.parentToolUseId === undefined && r.agentId === undefined) hasMainText = true
               ctx.emit.message(step.text ?? '', {
                 ...(groupFor(step.inferenceId) !== undefined
                   ? { group: groupFor(step.inferenceId) }
                   : {}),
-                ...(step.parentToolUseId !== undefined &&
-                tools.get(step.parentToolUseId)
-                  ? { parent: tools.get(step.parentToolUseId) }
-                  : {}),
+                ...(parent ? { parent } : {}),
               })
             } else {
               // A result whose call was never observed opening still has to land;
@@ -256,10 +260,7 @@ export function makeFlow({
                 h = ctx.emit.tool({
                   name: step.tool ?? '',
                   input: step.input ?? '',
-                  ...(step.parentToolUseId !== undefined &&
-                  tools.get(step.parentToolUseId)
-                    ? { parent: tools.get(step.parentToolUseId) }
-                    : {}),
+                  ...(parent ? { parent } : {}),
                 })
                 if (localId !== undefined) tools.set(localId, h)
               }
