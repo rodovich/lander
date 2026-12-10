@@ -336,7 +336,10 @@ export function useTaskActions(opts: {
       // its turn, which the server does on the status change itself.
       else if (action === 'unwedge' || action === 'unland' || action === 'pace')
         void setStatus(task, 'paced')
-      else if (action === 'copyId')
+      else if (action === 'star' || action === 'unstar') {
+        const starred = action === 'star'
+        void writeTask(task, { starred }, { action: 'star', body: { starred } })
+      } else if (action === 'copyId')
         void navigator.clipboard.writeText(task.id).catch(() => {})
       else if (action === 'markRead')
         void writeTask(task, {}, { action: 'seen', body: { all: true } })

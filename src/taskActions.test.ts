@@ -22,7 +22,12 @@ const actions = (over: Partial<TaskWithProject> = {}) =>
 
 describe('availableTaskActions', () => {
   it('offers every status change a paced task can make', () => {
-    expect(actions()).toEqual(['wedge', 'land', 'copyId', 'markUnread', 'archive'])
+    expect(actions()).toEqual(['wedge', 'land', 'star', 'copyId', 'markUnread', 'archive'])
+  })
+
+  it('offers Unstar in place of Star once a task is starred', () => {
+    expect(actions({ starred: true })).toContain('unstar')
+    expect(actions({ starred: true })).not.toContain('star')
   })
 
   it('never offers the status a task already holds', () => {
@@ -79,6 +84,7 @@ describe('availableTaskActions', () => {
       'launch:status',
       'unwedge:status',
       'land:status',
+      'star:other',
       'copyId:other',
       'markUnread:other',
       'archive:other',

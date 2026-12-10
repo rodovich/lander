@@ -281,6 +281,7 @@ type Task = {
   readThrough?: string
   // The replaced marker, present only until the boot migration drops it.
   seenAt?: string
+  starred?: true
   // The id of the task that spawned this one (`lander launch`), or absent
   // for tasks a human started from the UI. Records provenance — the same
   // relationship the opening message's `from` names — on the task, where the
@@ -4334,6 +4335,32 @@ app.post('/api/:project/tasks/:id/unread', async (c) => {
     const updated = await mutateTaskInPools(project, id, (t) => {
         t.readThrough = at
       })
+    if (!updated) return c.json({ error: noTask(id) }, 404)
+    return c.json(publicTask(updated))
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
+  }
+})
+
+// Star or unstar a task, active or archived. Harmless view-state, so any
+// authenticated caller may update it.
+app.post('/api/:project/tasks/:id/star', async (c) => {
+  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
+  if (!project) return c.json({ error: 'unknown project' }, 404)
+  try {
+    const id = c.req.param('id')
+    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
+
+    const body = await c.req
+      .json<{ starred?: unknown } | null>()
+      .catch(() => null)
+    const starred = body?.starred
+    if (typeof starred !== 'boolean')
+      return c.json({ error: 'starred must be true or false' }, 400)
+    const updated = await mutateTaskInPools(project, id, (t) => {
+      if (starred) t.starred = true
+      else delete t.starred
+    })
     if (!updated) return c.json({ error: noTask(id) }, 404)
     return c.json(publicTask(updated))
   } catch (e) {

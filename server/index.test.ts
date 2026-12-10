@@ -649,7 +649,7 @@ describe('privileged paths by principal', () => {
     ['POST', '/tasks'],
     ['PATCH', '/tasks/auth-target'],
     ...['launch', 'ride', 'relaunch', 'cwd', 'archive', 'retitle', 'composed',
-      'messages', 'asks', 'asks/ask-1/answer', 'allow', 'seen', 'unread',
+      'messages', 'asks', 'asks/ask-1/answer', 'allow', 'seen', 'unread', 'star',
       'attachments'].map((route) => ['POST', `/tasks/auth-target/${route}`]),
     ['POST', '/attachments'],
     ...['approve', 'revoke', 'trust-root', 'materialize'].map((route) =>
@@ -4475,5 +4475,26 @@ describe('POST /api/:project/tasks/:id/seen and /unread', () => {
     expect(await readTaskField(id, 'readThrough')).toBe(AT)
     await post(`/api/${slug}/tasks/${id}/unread`, {})
     expect(await readTaskField(id, 'readThrough')).toBe('')
+  })
+})
+
+describe('POST /api/:project/tasks/:id/star', () => {
+  it('stars and unstars a task', async () => {
+    const { id } = await createTask('star me')
+    const starred = await post(`/api/${slug}/tasks/${id}/star`, { starred: true })
+    expect(starred.status).toBe(200)
+    expect((await starred.json()).starred).toBe(true)
+    expect(await readTaskField(id, 'starred')).toBe(true)
+
+    const unstarred = await post(`/api/${slug}/tasks/${id}/star`, { starred: false })
+    expect((await unstarred.json()).starred).toBeUndefined()
+    expect(await readTaskField(id, 'starred')).toBeUndefined()
+  })
+
+  it('rejects a body without a boolean', async () => {
+    const { id } = await createTask('star me maybe')
+    const res = await post(`/api/${slug}/tasks/${id}/star`, { starred: 'yes' })
+    expect(res.status).toBe(400)
+    expect(await readTaskField(id, 'starred')).toBeUndefined()
   })
 })

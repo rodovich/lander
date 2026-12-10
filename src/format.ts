@@ -66,6 +66,7 @@ export const TIME_FILTER_LABELS: Record<TimeFilter, string> = {
 
 export const VIEW_LABELS: Record<TaskView, string> = {
   inbox: 'Inbox',
+  starred: 'Starred',
   unread: 'Unread',
   archived: 'Archived',
 }

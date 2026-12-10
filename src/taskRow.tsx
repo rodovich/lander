@@ -2,6 +2,7 @@ import { forwardRef } from 'react'
 import { AppIcon } from './appIcon'
 import { formatHoursMinutes, formatTaskTime } from './format'
 import { HighlightedText } from './highlightedText'
+import { StarButton } from './iconButton'
 import { TaskActionsMenu } from './menus'
 import { availableTaskActions } from './taskActions'
 import type { TaskAction } from './taskActions'
@@ -184,7 +185,13 @@ export const TaskRow = forwardRef<
           {parent && <span className="task-parent">in {parent.title}</span>}
         </div>
       </div>
-      <TaskActionsMenu actions={availableTaskActions(task)} onAction={onAction} />
+      <div className="task-item-controls">
+        <StarButton
+          starred={!!task.starred}
+          onToggle={() => onAction(task.starred ? 'unstar' : 'star')}
+        />
+        <TaskActionsMenu actions={availableTaskActions(task)} onAction={onAction} />
+      </div>
     </li>
   )
 })

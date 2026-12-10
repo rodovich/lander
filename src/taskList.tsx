@@ -18,7 +18,7 @@ import type { TaskListShape, TaskRow as ListRow } from './taskRows'
 import type { TaskView, TaskWithProject, TimeFilter } from './types'
 import type { ConversationMatch } from '../shared/conversationSearch'
 
-const TASK_VIEWS: TaskView[] = ['inbox', 'unread', 'archived']
+const TASK_VIEWS: TaskView[] = ['inbox', 'starred', 'unread', 'archived']
 const TIME_FILTERS: TimeFilter[] = ['today', 'week', 'older', 'any']
 
 // How many more of a task's search matches each "Show N more" adds.

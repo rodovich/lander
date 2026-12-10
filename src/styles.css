@@ -370,8 +370,8 @@ body.embed-preview-page {
   border-top: 1px solid var(--border-secondary);
 }
 
-/* A row lays its content column beside the kebab menu; align-items keeps the
-   kebab at the top, level with the title row, rather than centered. */
+/* A row lays its content column beside the star and kebab; align-items keeps
+   them at the top, level with the title row, rather than centered. */
 .task-item {
   display: flex;
   align-items: flex-start;
@@ -380,8 +380,8 @@ body.embed-preview-page {
   cursor: pointer;
 }
 
-/* The stacked content (title, optional archived tag, time) beside the kebab.
-   min-width:0 lets the title ellipsize instead of stretching the row. */
+/* The stacked content (title, optional archived tag, time) beside the star and
+   kebab. min-width:0 lets the title ellipsize instead of stretching the row. */
 .task-item-main {
   flex: 1;
   min-width: 0;
@@ -611,12 +611,31 @@ body.embed-preview-page {
   animation: spin 0.7s linear infinite;
 }
 
-/* The kebab (⋮) trigger and its menu. A direct child of the task item (beside
-   the content column), held to its natural width at the row's right. No
-   transform here — that would become the containing block for the position:fixed
-   popup below and throw off its viewport-based coordinates. */
+/* The kebab (⋮) trigger and its menu, held to its natural width. No transform
+   here — that would become the containing block for the position:fixed popup
+   below and throw off its viewport-based coordinates. */
 .task-menu {
   flex-shrink: 0;
+}
+
+.task-item-controls {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.task-item .star-button:not(.starred) {
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s;
+}
+
+.task-item:hover .star-button:not(.starred) {
+  opacity: 0.6;
+}
+
+.task-item .star-button:not(.starred):hover,
+.task-item .star-button:not(.starred):focus-visible {
+  opacity: 1;
 }
 
 /* Fixed-positioned (anchored to the kebab's live rect) so the scrolling task
@@ -672,8 +691,10 @@ body.embed-preview-page {
   color: var(--landed);
 }
 
-/* Copy-ID and mark-unread aren't statuses either — muted, alongside
+/* Star, copy-ID and mark-unread aren't statuses either — muted, alongside
    archive/restore. */
+.task-menu-item-star,
+.task-menu-item-unstar,
 .task-menu-item-copyId {
   color: var(--muted);
 }

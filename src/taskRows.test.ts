@@ -243,6 +243,16 @@ describe('buildTaskRows', () => {
     ).toEqual(['unread', 'held'])
   })
 
+  it('starred view keeps starred tasks, managed children included', () => {
+    const tasks = [
+      task({ id: 'boss', starred: true }),
+      task({ id: 'kid', spawnedBy: 'boss', managed: true, starred: true }),
+      task({ id: 'plain' }),
+    ]
+    expect(build(tasks, { view: 'starred' }).orderedTasks.map((t) => t.id).sort())
+      .toEqual(['boss', 'kid'])
+  })
+
   it('keeps equal ids from different projects as distinct rows', () => {
     const tasks = [
       task({ id: 'same', projectSlug: 'one' }),

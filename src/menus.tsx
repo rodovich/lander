@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { CopyButton } from './copyButton'
 import { useAnchoredPopup } from './hooks'
-import { CloseIcon, IconButton, KebabIcon } from './iconButton'
+import { CloseIcon, IconButton, KebabIcon, isolatedButtonHandlers } from './iconButton'
 import type { TaskAction, TaskActionOption } from './taskActions'
 
 // Copies a task's id, styled to sit beside the title's sparkle and fade in with
@@ -139,16 +139,7 @@ export function ActionsMenu({
     'aria-expanded': open,
     autoFocus: autoFocusTrigger,
     disabled,
-    onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
-      e.stopPropagation()
-      setOpen((o) => !o)
-    },
-    // Keep Enter/Space (and arrows) from bubbling to the row's key handler,
-    // which would otherwise select the task or move row focus. Escape still
-    // bubbles, to close a popup the menu sits in.
-    onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => {
-      if (e.key !== 'Escape') e.stopPropagation()
-    },
+    ...isolatedButtonHandlers(() => setOpen((o) => !o)),
   }
 
   return (

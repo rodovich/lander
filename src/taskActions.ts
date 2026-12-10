@@ -8,6 +8,8 @@ export type TaskAction =
   | 'pace'
   | 'land'
   | 'unland'
+  | 'star'
+  | 'unstar'
   | 'copyId'
   | 'markRead'
   | 'markUnread'
@@ -34,6 +36,8 @@ export type TaskActionOption = {
 //  - pace:       a riding task, to interrupt its turn and leave it paced
 //  - land:      any task not already landed
 //  - unland:     a landed task, to clear the land without waking it
+//  - star:       any task not already starred
+//  - unstar:     a starred task
 //  - copyId:     any task, to copy its id to the clipboard
 //  - markUnread: any task that isn't already showing unviewed updates
 //  - archive:    see canArchive
@@ -54,6 +58,8 @@ export function availableTaskActions(task: TaskWithProject): TaskActionOption[] 
   if (task.status === 'riding') status('pace', 'Pace')
   if (task.status !== 'landed') status('land', 'Land')
   if (task.status === 'landed') status('unland', 'Un-land')
+  if (task.starred) other('unstar', 'Unstar')
+  else other('star', 'Star')
   other('copyId', 'Copy ID')
   if (!isUnread(task)) other('markUnread', 'Mark unread')
   if (canArchive(task)) other('archive', 'Archive')

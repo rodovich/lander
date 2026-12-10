@@ -3,7 +3,7 @@ import { AppRow } from './appRow'
 import { CheckoutChip } from './checkoutChip'
 import { formatTimestamp } from './format'
 import { GrantControl } from './grants'
-import { IconButton } from './iconButton'
+import { IconButton, StarButton } from './iconButton'
 import { CopyConversationButton, CopyIdButton, TaskActionsMenu } from './menus'
 import { availableTaskActions } from './taskActions'
 import type { TaskAction } from './taskActions'
@@ -121,6 +121,10 @@ export const DetailHeader = memo(function DetailHeader({
           >
             {task.title}
           </h1>
+          <StarButton
+            starred={!!task.starred}
+            onToggle={() => onTaskAction(task, task.starred ? 'unstar' : 'star')}
+          />
           <IconButton
             label="Regenerate title"
             disabled={retitling === taskKeyOf(task)}

@@ -159,6 +159,7 @@ export function buildTaskRows(
     }
     if (view === 'unread' && !isUnread(t) && !stickyUnread.has(taskKeyOf(t)))
       return false
+    if (view === 'starred' && !t.starred) return false
     if (!query) return true
     return (
       t.title.toLowerCase().includes(query) ||
@@ -166,8 +167,8 @@ export function buildTaskRows(
     )
   })
   // A managed child belongs among its parent's subtasks rather than in the
-  // list, unless a search is looking for it.
-  const matchedTasks = query
+  // list, unless a search or the Starred view is looking for it.
+  const matchedTasks = query || view === 'starred'
     ? filteredTasks
     : filteredTasks.filter((t) => !families.parentOf.has(taskKeyOf(t)))
 

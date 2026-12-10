@@ -316,6 +316,7 @@ export type Task = {
   // Advanced monotonically via the /seen endpoint, set back by /unread.
   readThrough?: string
   unread?: boolean
+  starred?: boolean
   // Set on tasks the server reads from the archive dir (when the list is
   // fetched with ?archived=1). Marks the row and swaps the kebab's Archive item
   // for Restore. Absent on active tasks.
@@ -496,8 +497,9 @@ export type Watcher = {
 // 'older' also surface in the dropdown title.
 export type TimeFilter = 'today' | 'week' | 'older' | 'any'
 // Which slice of tasks the list shows: 'inbox' (everything not archived, the
-// default), 'unread' (just the inbox tasks with unviewed updates), or
-// 'archived'. Mutually exclusive, chosen from the project filter dropdown.
-export type TaskView = 'inbox' | 'unread' | 'archived'
+// default), 'starred' (just the inbox tasks the user starred), 'unread' (just
+// the inbox tasks with unviewed updates), or 'archived'. Mutually exclusive,
+// chosen from the project filter dropdown.
+export type TaskView = 'inbox' | 'starred' | 'unread' | 'archived'
 
 export type DateCategory = 'today' | 'week' | 'older'
