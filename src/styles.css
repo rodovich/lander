@@ -41,7 +41,7 @@ body.embed-preview-page {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: 360px 1fr;
 }
 
 /* ---- navbar ---- */
@@ -624,18 +624,8 @@ body.embed-preview-page {
   flex-shrink: 0;
 }
 
-.task-item .star-button:not(.starred) {
-  opacity: 0;
-  transition: opacity 0.15s, background 0.15s;
-}
-
-.task-item:hover .star-button:not(.starred) {
-  opacity: 0.6;
-}
-
-.task-item .star-button:not(.starred):hover,
-.task-item .star-button:not(.starred):focus-visible {
-  opacity: 1;
+.task-item:not(:hover, :focus-within) .star-button:not(.starred) {
+  display: none;
 }
 
 /* Fixed-positioned (anchored to the kebab's live rect) so the scrolling task
