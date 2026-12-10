@@ -791,14 +791,13 @@ async function reduceAgy(
         refusals.push({
           in: 'turn', tool: target.name, input: target.input, seen: !!target.denied,
         })
-      } else if (subagents.length > subagentActions.length) {
-        ctx.emit.notice(`Antigravity refused a ${name} call in a subagent.`)
-        subagentActions.push(name)
       } else {
-        ctx.emit.notice(
-          `Antigravity denied a ${name} call this turn without saying which one.`,
-        )
-        refusals.push({ in: 'unknown', action: name })
+        ctx.emit.unknownBlocked()
+        if (subagents.length > subagentActions.length) {
+          subagentActions.push(name)
+        } else {
+          refusals.push({ in: 'unknown', action: name })
+        }
       }
     }
     // agy deduplicates denied_actions by action kind and includes earlier

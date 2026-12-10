@@ -201,6 +201,8 @@ export type CtxEmit = {
   notice(text: string): void
   reprompt(text: string, recoveryReason?: RecoveryReason): void
   tool(opts: EmitToolOpts): ToolHandle
+  // Permission refusals the harness did not attribute to a specific tool call.
+  unknownBlocked(): void
   group(): GroupHandle
   // The turn's reply text WITHOUT contributing a step. Claude's terminal
   // `result` event carries the authoritative reply having already streamed the
@@ -474,6 +476,7 @@ export function createCtxRuntime(
   let steps: Step[] = []
   let finalText: string | undefined
   let blockedIds: string[] = []
+  let unknownBlocked = 0
   let usageChanged = false
   let liveUsage: Usage | undefined
   let drivingModel: string | undefined
@@ -493,6 +496,7 @@ export function createCtxRuntime(
       !steps.length &&
       finalText === undefined &&
       !blockedIds.length &&
+      !unknownBlocked &&
       !usageChanged &&
       !modelChanged &&
       !committedChanged
@@ -503,6 +507,7 @@ export function createCtxRuntime(
       steps,
       finalText,
       blockedIds,
+      ...(unknownBlocked ? { unknownBlocked } : {}),
       usage: usageChanged ? liveUsage : undefined,
       usageChanged,
       drivingModel,
@@ -514,6 +519,7 @@ export function createCtxRuntime(
     steps = []
     finalText = undefined
     blockedIds = []
+    unknownBlocked = 0
     usageChanged = false
     modelChanged = false
     committedChanged = false
@@ -784,6 +790,9 @@ export function createCtxRuntime(
       kind: 'reprompt', text, createdAt: now(), ...(recoveryReason ? { recoveryReason } : {}),
     }),
     tool: (opts) => emitToolAt(opts, now()),
+    unknownBlocked() {
+      unknownBlocked += 1
+    },
     group() {
       const g = { __brand: 'lander.group' } as unknown as GroupHandle
       handleIds.set(g, `group:${runId}:${groupSeq++}`)

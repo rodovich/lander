@@ -310,9 +310,8 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     })
 
     const items = (turn.task.items ?? []) as { kind: string; text?: string }[]
-    expect(items.filter((it) => it.kind === 'notice').map((it) => it.text)).toContainEqual(
-      expect.stringMatching(/^Antigravity refused a .+ call in a subagent\.$/),
-    )
+    expect(items.filter((it) => it.kind === 'notice')).toEqual([])
+    expect(turn.task.rides?.[0]?.unknownBlocked).toBeGreaterThanOrEqual(1)
     expect(existsSync(after)).toBe(true)
     expect(items.filter((it) => it.kind === 'reprompt')).toEqual([])
   })
@@ -333,9 +332,8 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     })
 
     const items = (turn.task.items ?? []) as { kind: string; text?: string }[]
-    expect(items.filter((it) => it.kind === 'notice').map((it) => it.text)).toContainEqual(
-      expect.stringMatching(/^Antigravity refused a .+ call in a subagent\.$/),
-    )
+    expect(items.filter((it) => it.kind === 'notice')).toEqual([])
+    expect(turn.task.rides?.[0]?.unknownBlocked).toBeGreaterThanOrEqual(1)
     expect(items.some((it) => it.kind === 'reprompt')).toBe(true)
     expect(existsSync(after)).toBe(true)
     expect(turn.task.rides).toHaveLength(1)

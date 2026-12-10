@@ -2696,16 +2696,22 @@ a.task-mention.paced:hover,
 
 /* The grant control's popup labels — one over the rules already granted on the
    task, one naming the otherwise-unlabeled empty authoring row. */
-.rule-popup-head {
-  padding: 2px 6px 4px;
+.rule-popup-head,
+.rule-popup-note {
+  padding: 2px 6px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.rule-popup-head {
+  padding-bottom: 4px;
   font-weight: 600;
 }
 
 /* The authoring label when granted rules are listed above it: a rule separates
    what the task already has from what this row would add. */
-.rule-popup-head.divided {
+.rule-popup-head.divided,
+.rule-popup-note.divided {
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }

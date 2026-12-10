@@ -669,11 +669,16 @@ it('marks refused tool calls blocked from their denial error or agy\'s log, pres
       },
     ])
 
-    const turnItems = async (lines: string[], log?: string) => {
+    const turnResult = async (lines: string[], log?: string) => {
       const g = fixture([lines])
       g.start = { ...g.start, env: withProse.start?.env }
       const driven = await driveFlow(g, flow(undefined, log))
-      return (applyEvents(goldenInput(g).start, driven.events).items ?? []) as (BlockedItem & { text?: string })[]
+      const task = applyEvents(goldenInput(g).start, driven.events)
+      return {
+        items: (task.items ?? []) as (BlockedItem & { text?: string })[],
+        unknownBlocked:
+          (task.rides as { unknownBlocked?: number }[] | undefined)?.[0]?.unknownBlocked ?? 0,
+      }
     }
     const notices = (items: (BlockedItem & { text?: string })[]) =>
       items.filter((it) => it.kind === 'notice').map((it) => it.text)
@@ -687,9 +692,10 @@ it('marks refused tool calls blocked from their denial error or agy\'s log, pres
       deniedCommand,
     ]
 
-    const itemsLogged = await turnItems(silentGitPush, refusalLine('conv-1', 1))
-    expect(itemsLogged.filter((it) => it.kind === 'message')).toEqual([])
-    expect(blockedRequests(itemsLogged)).toEqual([
+    const loggedTurn = await turnResult(silentGitPush, refusalLine('conv-1', 1))
+    expect(loggedTurn.items.filter((it) => it.kind === 'message')).toEqual([])
+    expect(loggedTurn.unknownBlocked).toBe(0)
+    expect(blockedRequests(loggedTurn.items)).toEqual([
       {
         key: 'command(git push)',
         rule: 'command(git push)',
@@ -697,20 +703,20 @@ it('marks refused tool calls blocked from their denial error or agy\'s log, pres
       },
     ])
 
-    const itemsUnlogged = await turnItems(silentGitPush)
-    expect(notices(itemsUnlogged)).toEqual([
-      'Antigravity denied a Bash call this turn without saying which one.',
-    ])
-    expect(blockedRequests(itemsUnlogged)).toEqual([])
+    const unloggedTurn = await turnResult(silentGitPush)
+    expect(notices(unloggedTurn.items)).toEqual([])
+    expect(unloggedTurn.unknownBlocked).toBe(1)
+    expect(blockedRequests(unloggedTurn.items)).toEqual([])
 
-    const itemsTwoSilent = await turnItems([
+    const twoSilentTurn = await turnResult([
       init('conv-2'),
       toolStep(1, 'run_command', { CommandLine: 'rm -f probe.txt' }),
       toolStep(2, 'run_command', { CommandLine: 'git status' }),
       deniedCommand,
     ], refusalLine('conv-2', 1))
-    expect(notices(itemsTwoSilent)).toEqual([])
-    expect(blockedRequests(itemsTwoSilent)).toEqual([
+    expect(notices(twoSilentTurn.items)).toEqual([])
+    expect(twoSilentTurn.unknownBlocked).toBe(0)
+    expect(blockedRequests(twoSilentTurn.items)).toEqual([
       {
         key: 'command(rm -f probe.txt)',
         rule: 'command(rm -f probe.txt)',
@@ -826,9 +832,17 @@ async function driveSubagentRefusal({
   ]])
   g.later = [{ chunks: [[result({ response: 'Done' })]] }]
   const driven = await driveFlow(g, flow(undefined, log))
-  const items = (applyEvents(goldenInput(g).start, driven.events).items ?? []) as (BlockedItem & { text?: string })[]
+  const task = applyEvents(goldenInput(g).start, driven.events)
+  const items = (task.items ?? []) as (BlockedItem & { text?: string })[]
   const notices = items.filter((it) => it.kind === 'notice').map((it) => it.text)
-  return { spawns: driven.spawns, kinds: items.map((it) => it.kind), items, notices }
+  return {
+    spawns: driven.spawns,
+    kinds: items.map((it) => it.kind),
+    items,
+    notices,
+    unknownBlocked:
+      (task.rides as { unknownBlocked?: number }[] | undefined)?.[0]?.unknownBlocked ?? 0,
+  }
 }
 
 it('prompts the agent again for a subagent\'s refusal only when it made no call after it', async () => {
@@ -841,7 +855,8 @@ it('prompts the agent again for a subagent\'s refusal only when it made no call 
     const carriedOn = await driveSubagentRefusal({ callsAt: new Date(refusedAt.getTime() + 1000), log, extraSteps })
     expect(carriedOn.spawns).toHaveLength(1)
     expect(carriedOn.kinds).not.toContain('reprompt')
-    expect(carriedOn.notices).toEqual(['Antigravity refused a Bash call in a subagent.'])
+    expect(carriedOn.notices).toEqual([])
+    expect(carriedOn.unknownBlocked).toBe(1)
     expect(blockedRequests(carriedOn.items)).toEqual([])
 
     const stopped = await driveSubagentRefusal({ callsAt: new Date(refusedAt.getTime() - 1000), log, extraSteps })
@@ -866,7 +881,8 @@ it('checks every logged subagent refusal when denied_actions deduplicates them',
       callsAt,
       log: refusalLine('sub-1', 2, before) + refusalLine('sub-2', 3, after1),
     })
-    expect(secondAfter.notices).toEqual(['Antigravity refused a Bash call in a subagent.'])
+    expect(secondAfter.notices).toEqual([])
+    expect(secondAfter.unknownBlocked).toBe(1)
     expect(secondAfter.spawns).toHaveLength(2)
     expect(secondAfter.spawns[1].args.slice(0, 2)).toEqual([
       '-p', agyRepromptMessage([{ in: 'subagent', action: 'Bash', conversation: 'sub-2' }]),
@@ -876,14 +892,16 @@ it('checks every logged subagent refusal when denied_actions deduplicates them',
       callsAt,
       log: refusalLine('sub-1', 2, before) + refusalLine('sub-2', 3, earlier),
     })
-    expect(allBefore.notices).toEqual(['Antigravity refused a Bash call in a subagent.'])
+    expect(allBefore.notices).toEqual([])
+    expect(allBefore.unknownBlocked).toBe(1)
     expect(allBefore.spawns).toHaveLength(1)
 
     const bothAfter = await driveSubagentRefusal({
       callsAt,
       log: refusalLine('sub-1', 2, after1) + refusalLine('sub-2', 3, after2),
     })
-    expect(bothAfter.notices).toEqual(['Antigravity refused a Bash call in a subagent.'])
+    expect(bothAfter.notices).toEqual([])
+    expect(bothAfter.unknownBlocked).toBe(1)
     expect(bothAfter.spawns).toHaveLength(2)
     expect(bothAfter.spawns[1].args.slice(0, 2)).toEqual([
       '-p', agyRepromptMessage([
@@ -897,10 +915,8 @@ it('checks every logged subagent refusal when denied_actions deduplicates them',
       deniedActions: [{ action: 'command', display_name: 'Bash' }, { action: 'write_file', display_name: 'WriteToFile' }],
       log: refusalLine('sub-1', 2, before) + refusalLine('sub-2', 3, earlier) + refusalLine('sub-3', 4, after1),
     })
-    expect(mixedActions.notices).toEqual([
-      'Antigravity refused a Bash call in a subagent.',
-      'Antigravity refused a WriteToFile call in a subagent.',
-    ])
+    expect(mixedActions.notices).toEqual([])
+    expect(mixedActions.unknownBlocked).toBe(2)
     expect(mixedActions.spawns).toHaveLength(2)
     expect(mixedActions.spawns[1].args.slice(0, 2)).toEqual([
       '-p', agyRepromptMessage([{ in: 'subagent', action: 'tool', conversation: 'sub-3' }]),

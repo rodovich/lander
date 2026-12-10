@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BlockedSummary, GrantControl, GrantedRules, grantScopes, RuleRow } from './grants'
+import { BlockedSummary, GrantControl, GrantedRules, grantScopes, RuleRow, UnknownBlockedNote } from './grants'
 
 const noop = async () => true
 
@@ -26,6 +26,37 @@ describe('BlockedSummary line', () => {
     )
     expect(one).toContain('1 permission blocked')
     expect(one).not.toContain('1 permissions blocked')
+    const combined = renderToStaticMarkup(
+      <BlockedSummary
+        requests={[{ key: 'a', rule: 'Bash(ls)', tool: 'Bash' }]}
+        unknownCount={2}
+        grants={{ task: true, project: true }}
+        onAllow={noop}
+      />,
+    )
+    expect(combined).toContain('3 permissions blocked')
+    const unknownOnly = renderToStaticMarkup(
+      <BlockedSummary
+        requests={[]}
+        unknownCount={1}
+        grants={{ task: true, project: true }}
+        onAllow={noop}
+      />,
+    )
+    expect(unknownOnly).toContain('1 permission blocked')
+    expect(unknownOnly).not.toContain('1 permissions blocked')
+  })
+})
+
+describe('UnknownBlockedNote', () => {
+  it('pluralizes the count and divides only when rules precede it', () => {
+    expect(renderToStaticMarkup(<UnknownBlockedNote count={0} />)).toBe('')
+    const single = renderToStaticMarkup(<UnknownBlockedNote count={1} />)
+    expect(single).toContain('1 unknown call blocked')
+    expect(single).toContain('class="rule-popup-note"')
+    const plural = renderToStaticMarkup(<UnknownBlockedNote count={2} divided />)
+    expect(plural).toContain('2 unknown calls blocked')
+    expect(plural).toContain('class="rule-popup-note divided"')
   })
 })
 

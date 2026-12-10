@@ -84,6 +84,7 @@ export const RideTurn = memo(function RideTurn({
   // so an open ride shows none, and a task whose agent never reports them
   // (codex) simply has no line.
   const denied = settled ? blockedRequests(items) : []
+  const unknownBlocked = settled ? (ride.unknownBlocked ?? 0) : 0
   // Files the turn produced, gathered from its flow items.
   const files = items.flatMap((it) =>
     it.kind === 'message' ? (it.attachments ?? []) : [],
@@ -112,8 +113,14 @@ export const RideTurn = memo(function RideTurn({
       {files.length > 0 && (
         <MessageAttachments attachments={files} slug={slug} />
       )}
-      {denied.length > 0 && (
-        <BlockedSummary requests={denied} grants={grants} onAllow={onAllow} onRetry={onRetry} />
+      {(denied.length > 0 || unknownBlocked > 0) && (
+        <BlockedSummary
+          requests={denied}
+          unknownCount={unknownBlocked}
+          grants={grants}
+          onAllow={onAllow}
+          onRetry={onRetry}
+        />
       )}
       {notices.map((it) => (
         <div key={it.id} className="turn-notice">

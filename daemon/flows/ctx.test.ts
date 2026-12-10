@@ -182,6 +182,19 @@ describe('ctx runtime — identity', () => {
     expect(u.blockedIds).toEqual(['tool:run-1:0'])
   })
 
+  it('batches unknownBlocked counts and resets them on flush', async () => {
+    const h = harness()
+    await runFlow(h, async (ctx) => {
+      ctx.emit.unknownBlocked()
+      ctx.emit.unknownBlocked()
+      ctx.emit.flush()
+      ctx.emit.unknownBlocked()
+      return { exitCode: 0 }
+    })
+
+    expect(updates(h.events).map((u) => u.unknownBlocked)).toEqual([2, 1])
+  })
+
   it('does not expose or accept raw ids on handles', async () => {
     const h = harness()
     await runFlow(h, async (ctx) => {

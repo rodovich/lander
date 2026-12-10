@@ -599,6 +599,8 @@ export type UpdateMessage = {
   steps: Step[]
   finalText?: string
   blockedIds?: string[]
+  // Permission refusals this batch could not attribute to a specific tool call.
+  unknownBlocked?: number
   // The run's accumulated token usage (summed across inferences, replaced by the
   // result event's authoritative total) — present only when `usageChanged`.
   usage?: Usage

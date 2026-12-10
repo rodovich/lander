@@ -128,6 +128,8 @@ export type Ride = {
   // Set once the flow reports that the provider recorded this turn's user
   // message in its session (UpdateMessage.committed).
   committed?: true
+  // Permission refusals the harness reported without identifying the call.
+  unknownBlocked?: number
   // Present only on an 'error' outcome: the exit code, the daemon's cause when
   // it synthesized the done itself (idle-timeout / daemon-shutdown / host-crash,
   // plus the expired window for an idle kill), and the tail of the run's stderr.

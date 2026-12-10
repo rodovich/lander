@@ -235,6 +235,13 @@ describe('applyUpdate', () => {
     expect(byId('call_2').status).toBe('ok')
   })
 
+  it('accumulates unknownBlocked onto the open ride', () => {
+    const t = task()
+    applyUpdate(t, update({ unknownBlocked: 1, cursor: 1 }))
+    applyUpdate(t, update({ unknownBlocked: 2, cursor: 2 }))
+    expect(t.rides?.[0]?.unknownBlocked).toBe(3)
+  })
+
   it('updates the ride’s last flow item in place from finalText', () => {
     const t = task()
     applyUpdate(t, update({ steps: [step({ text: 'streamed' })], finalText: 'streamed', cursor: 1 }))

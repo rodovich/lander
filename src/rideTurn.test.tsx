@@ -405,6 +405,24 @@ describe('RideTurn settled/open footers', () => {
     expect(html.indexOf('notice-text')).toBeGreaterThan(html.indexOf('agent-prose'))
   })
 
+  it('includes ride.unknownBlocked in the blocked summary only once settled', () => {
+    const settledOnlyUnknown = render([flow('a', 'agent-prose')], {
+      ride: { ...settledRide(), unknownBlocked: 2 },
+    })
+    expect(settledOnlyUnknown).toContain('2 permissions blocked')
+
+    const settledCombined = render(
+      [flow('a', 'agent-prose'), tool('t1', { status: 'blocked', rule: 'Bash(rm:*)' })],
+      { ride: { ...settledRide(), unknownBlocked: 1 } },
+    )
+    expect(settledCombined).toContain('2 permissions blocked')
+
+    const live = render([flow('a', 'agent-prose')], {
+      ride: { id: 'r1', startedAt: T('10:00:00'), unknownBlocked: 2 },
+    })
+    expect(live).not.toContain('blocked-summary')
+  })
+
   it('gathers the flow items’ attachments below the trace, above the blocked summary', () => {
     const html = render([
       flow('a', 'agent-prose', {

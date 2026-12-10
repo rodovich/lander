@@ -176,6 +176,7 @@ export function applyUpdate(task: ApplyTask, update: ApplyUpdate): void {
     steps,
     finalText,
     blockedIds,
+    unknownBlocked,
     usage,
     usageChanged,
     drivingModel,
@@ -188,6 +189,7 @@ export function applyUpdate(task: ApplyTask, update: ApplyUpdate): void {
     steps.length ||
     finalText !== undefined ||
     (blockedIds?.length ?? 0) ||
+    unknownBlocked ||
     usageChanged ||
     drivingModel ||
     reasoningEffort ||
@@ -302,6 +304,9 @@ export function applyUpdate(task: ApplyTask, update: ApplyUpdate): void {
         for (const it of items)
           if (it.kind === 'tool' && it.rideId === rideId && denied.has(it.id))
             it.status = 'blocked'
+      }
+      if (unknownBlocked) {
+        ride.unknownBlocked = (ride.unknownBlocked ?? 0) + unknownBlocked
       }
       // Carry the running reply text: update the ride's last main-agent flow item
       // in place (for a live turn finalText mirrors the last text step, so this is

@@ -114,6 +114,8 @@ export type Ride = {
   // Present only on an 'error' outcome: the failure's diagnostics (exit code,
   // the daemon's cause for a synthesized done, the stderr tail).
   error?: { exitCode?: number; cause?: string; idleMs?: number; stderr?: string }
+  // Permission refusals the harness reported without identifying the call.
+  unknownBlocked?: number
 }
 
 // One entry in the unified item log that replaces the parallel messages/events/

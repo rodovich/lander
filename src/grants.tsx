@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { unit } from './format'
 import { useAnchoredPopup } from './hooks'
 import { IconButton } from './iconButton'
 import { KebabMenu } from './menus'
@@ -152,6 +153,7 @@ function RulePopup({
   className,
   trigger,
   head,
+  foot,
   rules,
   authoring,
   forgetOnClose,
@@ -165,6 +167,7 @@ function RulePopup({
     | { label: string; content: React.ReactNode }
   // Above the rows.
   head?: React.ReactNode
+  foot?: React.ReactNode
   // Seeded rows, one per rule.
   rules: { key: string; rule: string }[]
   // An empty row, in edit mode, for writing a rule from scratch.
@@ -235,6 +238,7 @@ function RulePopup({
           {/* Remounted fresh after each grant, and each time the popup reopens
               (the popup unmounts on close). */}
           {authoring && row(AUTHORING_KEY + authoringRound, '', true)}
+          {foot}
           {permissionAdded && onRetry && (
             <button
               type="button"
@@ -261,6 +265,21 @@ function RulePopup({
   )
 }
 
+export function UnknownBlockedNote({
+  count,
+  divided,
+}: {
+  count: number
+  divided?: boolean
+}) {
+  if (count <= 0) return null
+  return (
+    <div className={'rule-popup-note' + (divided ? ' divided' : '')}>
+      {unit(count, 'unknown call')} blocked
+    </div>
+  )
+}
+
 // The per-turn denial-review surface at the foot of a finished assistant message:
 // a muted "N permissions blocked this turn" line that opens a popup of editable
 // rule rows, one per deduped denial. A granted row keeps its checkmark when the
@@ -269,15 +288,18 @@ function RulePopup({
 // shows nothing.
 export function BlockedSummary({
   requests,
+  unknownCount = 0,
   grants,
   onAllow,
   onRetry,
 }: {
   requests: BlockedRequest[]
+  unknownCount?: number
   grants: FlowCaps['grants']
   onAllow: (rule: string, scope: GrantScope) => Promise<boolean>
   onRetry?: () => Promise<boolean>
 }) {
+  const total = requests.length + unknownCount
   return (
     <RulePopup
       className="blocked-summary"
@@ -286,12 +308,12 @@ export function BlockedSummary({
         content: (
           <>
             <BlockedIcon />
-            {requests.length} permission{requests.length === 1 ? '' : 's'} blocked
-            this turn
+            {unit(total, 'permission')} blocked this turn
           </>
         ),
       }}
       rules={requests}
+      foot={<UnknownBlockedNote count={unknownCount} divided={requests.length > 0} />}
       grants={grants}
       onAllow={onAllow}
       onRetry={onRetry}
