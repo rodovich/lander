@@ -21,8 +21,8 @@ const actions = (over: Partial<TaskWithProject> = {}) =>
   availableTaskActions(task(over)).map((o) => o.action)
 
 describe('availableTaskActions', () => {
-  it('offers every status change a paced task can make', () => {
-    expect(actions()).toEqual(['wedge', 'land', 'star', 'copyId', 'markUnread', 'archive'])
+  it('offers every action a paced task can take', () => {
+    expect(actions()).toEqual(['land', 'wedge', 'star', 'markUnread', 'archive', 'copyId'])
   })
 
   it('offers Unstar in place of Star once a task is starred', () => {
@@ -75,19 +75,27 @@ describe('availableTaskActions', () => {
     expect(actions({ managed: true, spawnedBy: 'parent', archived: true })).toEqual([])
   })
 
-  // The menu rules a line wherever the group changes, so the status actions
-  // must all come first or it would draw more than one.
-  it('groups the status changes ahead of everything else', () => {
+  // The menu rules a line wherever the group changes, so each group's actions
+  // must be contiguous or it would draw extra lines.
+  it('keeps each group contiguous: status, then other, then clipboard', () => {
     const groups = (over: Partial<TaskWithProject>) =>
       availableTaskActions(task(over)).map((o) => `${o.action}:${o.group}`)
     expect(groups({ status: 'wedged', scheduledFor: LATER })).toEqual([
       'launch:status',
-      'unwedge:status',
       'land:status',
+      'unwedge:status',
       'star:other',
-      'copyId:other',
       'markUnread:other',
       'archive:other',
+      'copyId:clipboard',
+    ])
+    expect(groups({ status: 'riding' })).toEqual([
+      'land:status',
+      'pace:status',
+      'wedge:status',
+      'star:other',
+      'markUnread:other',
+      'copyId:clipboard',
     ])
   })
 })
