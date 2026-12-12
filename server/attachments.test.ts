@@ -82,23 +82,6 @@ describe('readAttachmentMeta / readAttachmentBytes', () => {
   })
 })
 
-describe('saveAttachment maxBytes override', () => {
-  it('honors a caller-supplied larger cap (the task-output path)', async () => {
-    const bytes = new Uint8Array(MAX_ATTACHMENT_BYTES + 1)
-    // Rejected at the default attachment cap...
-    await expect(
-      saveAttachment(dir, { name: 'big.bin', mime: '', bytes }),
-    ).rejects.toBeInstanceOf(AttachmentTooLargeError)
-    // ...but accepted when a larger cap is passed.
-    const meta = await saveAttachment(
-      dir,
-      { name: 'big.bin', mime: '', bytes },
-      MAX_ATTACHMENT_BYTES + 10,
-    )
-    expect(meta.size).toBe(bytes.byteLength)
-  })
-})
-
 describe('sanitizeName', () => {
   it('drops directory components, keeping the basename', () => {
     expect(sanitizeName('/etc/passwd')).toBe('passwd')

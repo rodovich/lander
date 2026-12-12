@@ -139,8 +139,6 @@ import {
   sanitizeName,
   isAttachmentId,
   AttachmentTooLargeError,
-  MAX_ATTACHMENT_BYTES,
-  MAX_TASK_OUTPUT_BYTES,
   type Attachment,
 } from './attachments'
 import {
@@ -2478,10 +2476,7 @@ app.post('/api/:project/attachments', async (c) => {
     return c.json({ attachments }, 201)
   } catch (e) {
     if (e instanceof AttachmentTooLargeError)
-      return c.json(
-        { error: `attachment too large (max ${MAX_ATTACHMENT_BYTES} bytes)` },
-        413,
-      )
+      return c.json({ error: e.message }, 413)
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
   }
 })
@@ -2553,21 +2548,11 @@ app.post('/api/:project/tasks/:id/attachments', async (c) => {
     const name = sanitizeName(rawName)
 
     const bytes = new Uint8Array(await part.arrayBuffer())
-    let blob: Attachment
-    try {
-      blob = await saveAttachment(
-        project.attachmentsDir,
-        { name, mime: part.type, bytes },
-        MAX_TASK_OUTPUT_BYTES,
-      )
-    } catch (e) {
-      if (e instanceof AttachmentTooLargeError)
-        return c.json(
-          { error: `attachment too large (max ${MAX_TASK_OUTPUT_BYTES} bytes)` },
-          413,
-        )
-      throw e
-    }
+    const blob = await saveAttachment(project.attachmentsDir, {
+      name,
+      mime: part.type,
+      bytes,
+    })
 
     const now = new Date().toISOString()
     let hosted = false
@@ -2579,6 +2564,8 @@ app.post('/api/:project/tasks/:id/attachments', async (c) => {
     // reports only that no turn will render it.
     return c.json({ attachment: blob, hosted }, 201)
   } catch (e) {
+    if (e instanceof AttachmentTooLargeError)
+      return c.json({ error: e.message }, 413)
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
   }
 })
