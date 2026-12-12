@@ -253,7 +253,7 @@ describe('buildTaskRows', () => {
       .toEqual(['boss', 'kid'])
   })
 
-  it('moves starred tasks into a leading section, newest first across statuses', () => {
+  it('also lists starred tasks in a leading section, newest first across statuses', () => {
     const shape = build([
       task({ id: 'boss', status: 'paced', updatedAt: at(2) }),
       task({ id: 'old-landed', status: 'landed', updatedAt: at(1), starred: true }),
@@ -261,22 +261,37 @@ describe('buildTaskRows', () => {
       task({ id: 'wedged', status: 'wedged', updatedAt: at(3), starred: true }),
       task({ id: 'plain', status: 'wedged', updatedAt: at(0) }),
     ])
+    // The managed child stays out of the status sections, as unstarred.
     expect(tags(shape)).toEqual([
       's:starred', 'kid', 'old-landed', 'wedged',
-      's:wedged', 'plain',
+      's:wedged', 'd:today', 'plain', 'd:week', 'wedged',
       's:paced', 'boss',
+      's:landed', 'old-landed',
     ])
     const rows = shape.taskRows.filter((r) => r.kind === 'task')
     expect(rows.map((r) => r.kind === 'task' && r.compact)).toEqual([
-      true, true, true, false, false,
+      true, true, true, false, false, false, false,
     ])
+    const keys = shape.taskRows.map((r) => r.key)
+    expect(new Set(keys).size).toBe(keys.length)
     for (const r of rows) {
       if (r.kind === 'task') expect(shape.orderedTasks[r.index].id).toBe(r.task.id)
     }
     const headers = shape.taskRows.filter((r) => r.kind === 'status')
-    expect(headers.map((h) => h.kind === 'status' && h.first)).toEqual([true, false, false])
+    expect(headers.map((h) => h.kind === 'status' && h.first)).toEqual([
+      true, false, false, false,
+    ])
     expect(shape.starredCount).toBe(3)
-    expect(shape.statusCounts).toEqual([['paced', 1], ['wedged', 1]])
+    expect(shape.statusCounts).toEqual([['landed', 1], ['paced', 1], ['wedged', 2]])
+  })
+
+  it('lists search matches only under the status-section copy of a starred task', () => {
+    const shape = build([task({ id: 'a', starred: true })], {
+      query: 'needle',
+      matches: new Map([['proj/a', { count: 1, list: [] }]]),
+    })
+    const rows = shape.taskRows.filter((r) => r.kind === 'task')
+    expect(rows.map((r) => r.kind === 'task' && !!r.matches)).toEqual([false, true])
   })
 
   it('starred view groups its tasks by status, with no starred section', () => {

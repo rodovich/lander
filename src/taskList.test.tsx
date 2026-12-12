@@ -240,7 +240,7 @@ describe('TaskList section headers', () => {
     expect(html).toContain('task-group-header status starred first')
     expect(html).toContain('task-item wedged compact')
     expect(html).toContain('status-dot wedged')
-    expect(html.split('class="task-menu"').length - 1).toBe(2)
+    expect(html.split('class="task-menu"').length - 1).toBe(3)
   })
 
   it('offers no archive menu on riding sections or in the archived view', () => {

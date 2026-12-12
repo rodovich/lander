@@ -14,8 +14,9 @@ import type {
 // row keeps its orderedTasks index so the roving-tabindex refs and keyboard
 // navigation stay aligned with that array.
 //
-// Outside the Starred view, starred tasks leave their status sections for a
-// leading section whose header is a status row with status 'starred'.
+// Outside the Starred view, starred tasks are also listed in a leading section
+// whose header is a status row with status 'starred', so orderedTasks can hold
+// a task twice.
 //
 // A header carries the tasks under it, so the list never has to re-derive a
 // section's membership from the bucketing rule. A status header that `split`s
@@ -45,6 +46,7 @@ export type TaskRow =
       task: TaskWithProject
       index: number
       // Where the search query matched the task's conversation, if it did.
+      // Only the task's row in its status section lists them.
       matches?: TaskMatches
       // Listed in the Starred section, on one line.
       compact: boolean
@@ -60,8 +62,7 @@ export type TaskListShape = {
   taskRows: TaskRow[]
   // Per-status counts for the summary row below the filter dropdown, ordered
   // left-to-right as the reverse of the list (landed, paced, riding, wedged
-  // — STATUS_RANK descending). Only statuses present after filtering appear,
-  // and the Starred section's tasks count only toward starredCount.
+  // — STATUS_RANK descending). Only statuses present after filtering appear.
   statusCounts: [string, number][]
   starredCount: number
   // Start of today in local-time ms, for formatting each row's time.
@@ -176,15 +177,14 @@ export function buildTaskRows(
   })
   // The Starred section lists a starred managed child too, as the Starred view
   // does.
-  const inStarredSection = (t: TaskWithProject) => view !== 'starred' && !!t.starred
-  const starredTasks = filteredTasks.filter(inStarredSection).sort(byRecency)
+  const starredTasks = view === 'starred'
+    ? []
+    : filteredTasks.filter((t) => t.starred).sort(byRecency)
   // A managed child belongs among its parent's subtasks rather than in the
   // list, unless a search or the Starred view is looking for it.
-  const matchedTasks = filteredTasks.filter(
-    (t) =>
-      !inStarredSection(t) &&
-      (query || view === 'starred' || !families.parentOf.has(taskKeyOf(t))),
-  )
+  const matchedTasks = query || view === 'starred'
+    ? filteredTasks
+    : filteredTasks.filter((t) => !families.parentOf.has(taskKeyOf(t)))
 
   // Sort into status groups, most recent first within each. The order is
   // established here rather than inherited from the caller: the displayed list
@@ -219,10 +219,10 @@ export function buildTaskRows(
   const taskRows: TaskRow[] = []
   const taskRow = (task: TaskWithProject, index: number, compact: boolean): TaskRow => ({
     kind: 'task',
-    key: taskKeyOf(task),
+    key: (compact ? 'starred-' : '') + taskKeyOf(task),
     task,
     index,
-    matches: conversationHits?.get(taskKeyOf(task)),
+    matches: compact ? undefined : conversationHits?.get(taskKeyOf(task)),
     compact,
   })
   if (starredTasks.length > 0) {
