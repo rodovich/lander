@@ -14,6 +14,9 @@ import type {
 // row keeps its orderedTasks index so the roving-tabindex refs and keyboard
 // navigation stay aligned with that array.
 //
+// Outside the Starred view, starred tasks leave their status sections for a
+// leading section whose header is a status row with status 'starred'.
+//
 // A header carries the tasks under it, so the list never has to re-derive a
 // section's membership from the bucketing rule. A status header that `split`s
 // into date subheaders still carries all of its status's tasks; the section a
@@ -43,19 +46,24 @@ export type TaskRow =
       index: number
       // Where the search query matched the task's conversation, if it did.
       matches?: TaskMatches
+      // Listed in the Starred section, on one line.
+      compact: boolean
     }
 
 // Everything the list rendering needs, derived in one pass from the raw task
 // list and the active filters. Pure — time enters only through `now`.
 export type TaskListShape = {
-  // The filtered tasks in display order (status groups, recency within each).
+  // The filtered tasks in display order: the Starred section by recency, then
+  // status groups, recency within each.
   orderedTasks: TaskWithProject[]
   // orderedTasks interleaved with its status/date headers.
   taskRows: TaskRow[]
   // Per-status counts for the summary row below the filter dropdown, ordered
   // left-to-right as the reverse of the list (landed, paced, riding, wedged
-  // — STATUS_RANK descending). Only statuses present after filtering appear.
+  // — STATUS_RANK descending). Only statuses present after filtering appear,
+  // and the Starred section's tasks count only toward starredCount.
   statusCounts: [string, number][]
+  starredCount: number
   // Start of today in local-time ms, for formatting each row's time.
   todayStart: number
   // The search box's query, which titles and match excerpts are highlighted
@@ -166,11 +174,17 @@ export function buildTaskRows(
       conversationHits?.has(taskKeyOf(t)) === true
     )
   })
+  // The Starred section lists a starred managed child too, as the Starred view
+  // does.
+  const inStarredSection = (t: TaskWithProject) => view !== 'starred' && !!t.starred
+  const starredTasks = filteredTasks.filter(inStarredSection).sort(byRecency)
   // A managed child belongs among its parent's subtasks rather than in the
   // list, unless a search or the Starred view is looking for it.
-  const matchedTasks = query || view === 'starred'
-    ? filteredTasks
-    : filteredTasks.filter((t) => !families.parentOf.has(taskKeyOf(t)))
+  const matchedTasks = filteredTasks.filter(
+    (t) =>
+      !inStarredSection(t) &&
+      (query || view === 'starred' || !families.parentOf.has(taskKeyOf(t))),
+  )
 
   // Sort into status groups, most recent first within each. The order is
   // established here rather than inherited from the caller: the displayed list
@@ -178,7 +192,8 @@ export function buildTaskRows(
   // freshly-updated task back in its old slot, and the date bucketing below
   // depends on recency order. Out of order, a status can reopen a bucket it
   // already closed and emit a second subheader carrying the same row key.
-  const orderedTasks = [...matchedTasks].sort(compareTasks)
+  const groupedTasks = [...matchedTasks].sort(compareTasks)
+  const orderedTasks = [...starredTasks, ...groupedTasks]
 
   const todayStart = localDayStart(now)
   const weekStart = (() => {
@@ -190,7 +205,7 @@ export function buildTaskRows(
   const categoryOf = (t: TaskWithProject) =>
     dateCategory(t.updatedAt ?? t.createdAt, todayStart, weekStart)
   const dateCatsByStatus = new Map<string, Set<DateCategory>>()
-  for (const t of orderedTasks) {
+  for (const t of groupedTasks) {
     const set = dateCatsByStatus.get(t.status) ?? new Set<DateCategory>()
     set.add(categoryOf(t))
     dateCatsByStatus.set(t.status, set)
@@ -202,16 +217,35 @@ export function buildTaskRows(
   // Each header collects the tasks that follow it until the next header of its
   // own kind.
   const taskRows: TaskRow[] = []
+  const taskRow = (task: TaskWithProject, index: number, compact: boolean): TaskRow => ({
+    kind: 'task',
+    key: taskKeyOf(task),
+    task,
+    index,
+    matches: conversationHits?.get(taskKeyOf(task)),
+    compact,
+  })
+  if (starredTasks.length > 0) {
+    taskRows.push({
+      kind: 'status',
+      key: 'status-starred',
+      status: 'starred',
+      first: true,
+      split: false,
+      tasks: starredTasks,
+    })
+    starredTasks.forEach((task, index) => taskRows.push(taskRow(task, index, true)))
+  }
   let statusRow: Extract<TaskRow, { kind: 'status' }> | null = null
   let dateRow: Extract<TaskRow, { kind: 'date' }> | null = null
-  orderedTasks.forEach((task, index) => {
+  groupedTasks.forEach((task, groupIndex) => {
     if (task.status !== statusRow?.status) {
       statusRow = {
         kind: 'status',
         key: `status-${task.status}`,
         status: task.status,
         // The first section gets no leading gap (nothing precedes it).
-        first: statusRow === null,
+        first: taskRows.length === 0,
         split: (dateCatsByStatus.get(task.status)?.size ?? 0) > 1,
         tasks: [],
       }
@@ -234,13 +268,7 @@ export function buildTaskRows(
     }
     statusRow.tasks.push(task)
     dateRow?.tasks.push(task)
-    taskRows.push({
-      kind: 'task',
-      key: taskKeyOf(task),
-      task,
-      index,
-      matches: conversationHits?.get(taskKeyOf(task)),
-    })
+    taskRows.push(taskRow(task, starredTasks.length + groupIndex, false))
   })
 
   const statusCounts = (() => {
@@ -253,5 +281,13 @@ export function buildTaskRows(
     ) as [string, number][]
   })()
 
-  return { orderedTasks, taskRows, statusCounts, todayStart, query, families }
+  return {
+    orderedTasks,
+    taskRows,
+    statusCounts,
+    starredCount: starredTasks.length,
+    todayStart,
+    query,
+    families,
+  }
 }

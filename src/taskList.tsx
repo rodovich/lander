@@ -8,6 +8,7 @@ import {
   VIEW_LABELS,
 } from './format'
 import { HighlightedText } from './highlightedText'
+import { StarIcon } from './iconButton'
 import { ListSubrow } from './listSubrow'
 import { FilterMenu, SectionActionsMenu } from './menus'
 import { canArchive, type TaskAction } from './taskActions'
@@ -78,6 +79,9 @@ function SectionHeader({
           (ruleBelow ? ' rule-below' : '')
         }
       >
+        {row.kind === 'status' && row.status === 'starred' && (
+          <StarIcon filled size={13} />
+        )}
         <span className="task-group-label">
           {row.kind === 'status' ? row.status : DATE_CATEGORY_LABELS[row.category]}
         </span>
@@ -145,7 +149,15 @@ export const TaskList = memo(function TaskList({
   // Opt-in profiling (see perf.ts): count re-renders of the list pane
   // separately from App's own churn.
   tick('TaskList.render')
-  const { orderedTasks, taskRows, statusCounts, todayStart, query, families } = shape
+  const {
+    orderedTasks,
+    taskRows,
+    statusCounts,
+    starredCount,
+    todayStart,
+    query,
+    families,
+  } = shape
 
   const searchInputRef = useRef<HTMLInputElement>(null)
 
@@ -287,7 +299,7 @@ export const TaskList = memo(function TaskList({
           />
         </div>
       </div>
-      {hasProjects && statusCounts.length > 0 && (
+      {hasProjects && (statusCounts.length > 0 || starredCount > 0) && (
         <div className="task-counts">
           {statusCounts.map(([status, count]) => (
             <button
@@ -299,6 +311,17 @@ export const TaskList = memo(function TaskList({
               <span className="task-count-num">{count}</span> {status}
             </button>
           ))}
+          {starredCount > 0 && (
+            <button
+              type="button"
+              className="task-count starred"
+              aria-label={`${starredCount} starred`}
+              onClick={() => scrollToStatus('starred')}
+            >
+              <span className="task-count-num">{starredCount}</span>
+              <StarIcon filled size={11} />
+            </button>
+          )}
         </div>
       )}
       <ul
@@ -352,7 +375,7 @@ export const TaskList = memo(function TaskList({
               />
             )
           }
-          const { task, index, matches } = row
+          const { task, index, matches, compact } = row
           const select = () => onSelect(task.id, task.projectSlug)
           const stop = stops++
           // While searching, the task's conversation matches follow it as
@@ -371,6 +394,7 @@ export const TaskList = memo(function TaskList({
                   stopRefs.current[stop] = el
                 }}
                 task={task}
+                compact={compact}
                 selected={taskKeyOf(task) === selected}
                 appRunning={appTasks.has(taskKeyOf(task))}
                 subtasks={families.childrenOf.get(taskKeyOf(task))}

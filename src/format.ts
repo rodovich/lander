@@ -22,14 +22,27 @@ export function localDayStart(now = new Date()): number {
 export function formatTaskTime(iso: string, todayStart: number, separator = ' • '): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  const time = { hour: 'numeric', minute: '2-digit' } as const
-  if (d.getTime() >= todayStart) return d.toLocaleTimeString([], time)
-  const date = d.toLocaleDateString([], {
+  if (d.getTime() >= todayStart) return formatClock(d)
+  return `${formatDay(d)}${separator}${formatClock(d)}`
+}
+
+// For a one-line row, which has room for a time or a date but not both.
+export function formatTaskTimeShort(iso: string, todayStart: number): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.getTime() >= todayStart ? formatClock(d) : formatDay(d)
+}
+
+function formatClock(d: Date): string {
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
+function formatDay(d: Date): string {
+  return d.toLocaleDateString([], {
     year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
     month: 'numeric',
     day: 'numeric',
   })
-  return `${date}${separator}${d.toLocaleTimeString([], time)}`
 }
 
 export function formatTaskLinkTooltip(href: string, activityAt?: string): string | undefined {
@@ -130,7 +143,7 @@ export function formatResetTime(iso: string): string {
   if (Number.isNaN(d.getTime())) return ''
   d.setSeconds(d.getSeconds() + 30)
   d.setSeconds(0, 0)
-  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  return formatClock(d)
 }
 
 // A wedged task's session-limit reset time, formatted as a clock time, but only

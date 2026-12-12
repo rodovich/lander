@@ -325,6 +325,11 @@ body.embed-preview-page {
   color: var(--landed);
 }
 
+.task-group-header.status.starred {
+  gap: 5px;
+  color: var(--muted);
+}
+
 /* 29px tall (8px + 13px line + 8px): the date subheader owns its full visual band
    — the 8px above the text as well as below — so its kebab can center within it.
    It pins beneath the status header (which suppresses its own bottom gap when
@@ -484,6 +489,38 @@ body.embed-preview-page {
   height: 8px;
   border-radius: 50%;
   background: var(--muted);
+}
+
+/* A Starred-section row: one line, centered on the kebab, with a status dot
+   (or the riding spinner) where a full row has its unread dot. */
+.task-item.compact {
+  align-items: center;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.task-item.compact .task-time {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+
+.status-dot.wedged {
+  background: var(--wedged);
+  box-shadow: none;
+}
+
+.status-dot.landed {
+  background: var(--landed);
+  box-shadow: none;
 }
 
 .task-item.wedged .unseen-dot {
@@ -876,6 +913,13 @@ body.embed-preview-page {
 
 .task-count.landed {
   color: var(--landed);
+}
+
+.task-count.starred {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 
 .task-time {

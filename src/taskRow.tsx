@@ -1,6 +1,6 @@
 import { forwardRef } from 'react'
 import { AppIcon } from './appIcon'
-import { formatHoursMinutes, formatTaskTime } from './format'
+import { formatHoursMinutes, formatTaskTime, formatTaskTimeShort } from './format'
 import { HighlightedText } from './highlightedText'
 import { StarButton } from './iconButton'
 import { TaskActionsMenu } from './menus'
@@ -77,6 +77,9 @@ export const TaskRow = forwardRef<
   HTMLLIElement,
   {
     task: TaskWithProject
+    // One line: status, title, time, and kebab, with the full time and status
+    // in the tooltip.
+    compact: boolean
     selected: boolean
     // Lander is running an app started from this task's header.
     appRunning: boolean
@@ -98,6 +101,7 @@ export const TaskRow = forwardRef<
 >(function TaskRow(
   {
     task,
+    compact,
     selected,
     appRunning,
     subtasks,
@@ -118,6 +122,15 @@ export const TaskRow = forwardRef<
   // clock. Earlier this keyed only off relaunch-flagged messages, so a plain
   // deferred send (deliverAt/waitFor, no relaunch flag) armed no indicator at all.
   const pendingScheduled = task.scheduledMessages?.[0]
+  const activityAt = task.updatedAt ?? task.createdAt
+  const title = (
+    <div className="task-title">
+      <HighlightedText text={task.title} query={query} />
+    </div>
+  )
+  const menu = (
+    <TaskActionsMenu actions={availableTaskActions(task)} onAction={onAction} />
+  )
   return (
     <li
       ref={ref}
@@ -130,7 +143,8 @@ export const TaskRow = forwardRef<
         ' ' +
         task.status +
         (task.archived ? ' archived' : '') +
-        (unseen ? ' unread' : '')
+        (unseen ? ' unread' : '') +
+        (compact ? ' compact' : '')
       }
       onClick={(e) => {
         if (e.detail <= 1) onSelect()
@@ -143,55 +157,73 @@ export const TaskRow = forwardRef<
         if (unseen && !isMenuEvent(e)) onAction('markRead')
       }}
       onKeyDown={onKeyDown}
+      title={
+        compact
+          ? `${task.status} • ${formatTaskTime(activityAt, todayStart)}`
+          : undefined
+      }
     >
-      <div className="task-item-main">
-        <div className="task-title-row">
-          {unseen && (
-            <span
-              className="unseen-dot"
-              aria-label="Unviewed updates"
-              title="Unviewed updates"
-            />
-          )}
-          <div className="task-title">
-            <HighlightedText text={task.title} query={query} />
-          </div>
-        </div>
-        {task.archived && (
-          <div className="task-meta-row">
-            <span className="task-archived-tag">archived</span>
-          </div>
-        )}
-        <div className="task-time">
-          {formatTaskTime(task.updatedAt ?? task.createdAt, todayStart)}
-          {(task.scheduledFor ||
-            (task.waitingFor && task.waitingFor.length > 0) ||
-            pendingScheduled) && (
-            <ClockIcon
-              label={
-                task.scheduledFor || pendingScheduled?.deliverAt
-                  ? 'Scheduled'
-                  : 'Awaiting'
-              }
-            />
-          )}
-          {task.scheduledMessages?.some((m) => m.repeat) && <RepeatIcon />}
-          {task.watch && <WatchLabel watch={task.watch} />}
-          {appRunning && <AppIcon />}
-          {task.status === 'riding' && (
+      {compact ? (
+        <>
+          {task.status === 'riding' ? (
             <span className="riding-spinner" aria-label="Riding" />
+          ) : (
+            <span className={'status-dot ' + task.status} aria-label={task.status} />
           )}
-          <SubtasksChip subtasks={subtasks} todayStart={todayStart} onOpen={onOpenTask} />
-          {parent && <span className="task-parent">in {parent.title}</span>}
-        </div>
-      </div>
-      <div className="task-item-controls">
-        <StarButton
-          starred={!!task.starred}
-          onToggle={() => onAction(task.starred ? 'unstar' : 'star')}
-        />
-        <TaskActionsMenu actions={availableTaskActions(task)} onAction={onAction} />
-      </div>
+          {title}
+          <span className="task-time">{formatTaskTimeShort(activityAt, todayStart)}</span>
+          {menu}
+        </>
+      ) : (
+        <>
+          <div className="task-item-main">
+            <div className="task-title-row">
+              {unseen && (
+                <span
+                  className="unseen-dot"
+                  aria-label="Unviewed updates"
+                  title="Unviewed updates"
+                />
+              )}
+              {title}
+            </div>
+            {task.archived && (
+              <div className="task-meta-row">
+                <span className="task-archived-tag">archived</span>
+              </div>
+            )}
+            <div className="task-time">
+              {formatTaskTime(activityAt, todayStart)}
+              {(task.scheduledFor ||
+                (task.waitingFor && task.waitingFor.length > 0) ||
+                pendingScheduled) && (
+                <ClockIcon
+                  label={
+                    task.scheduledFor || pendingScheduled?.deliverAt
+                      ? 'Scheduled'
+                      : 'Awaiting'
+                  }
+                />
+              )}
+              {task.scheduledMessages?.some((m) => m.repeat) && <RepeatIcon />}
+              {task.watch && <WatchLabel watch={task.watch} />}
+              {appRunning && <AppIcon />}
+              {task.status === 'riding' && (
+                <span className="riding-spinner" aria-label="Riding" />
+              )}
+              <SubtasksChip subtasks={subtasks} todayStart={todayStart} onOpen={onOpenTask} />
+              {parent && <span className="task-parent">in {parent.title}</span>}
+            </div>
+          </div>
+          <div className="task-item-controls">
+            <StarButton
+              starred={!!task.starred}
+              onToggle={() => onAction(task.starred ? 'unstar' : 'star')}
+            />
+            {menu}
+          </div>
+        </>
+      )}
     </li>
   )
 })

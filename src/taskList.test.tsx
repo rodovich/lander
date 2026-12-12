@@ -231,6 +231,18 @@ describe('TaskList section headers', () => {
     expect(html.split('task-count-num').length - 1).toBe(2)
   })
 
+  it('counts starred tasks at the strip end and lists them on one line with a kebab', () => {
+    const html = render([
+      task({ title: 'Pinned', status: 'wedged', starred: true }),
+      task({ status: 'paced' }),
+    ])
+    expect(html).toContain('aria-label="1 starred"')
+    expect(html).toContain('task-group-header status starred first')
+    expect(html).toContain('task-item wedged compact')
+    expect(html).toContain('status-dot wedged')
+    expect(html.split('class="task-menu"').length - 1).toBe(2)
+  })
+
   it('offers no archive menu on riding sections or in the archived view', () => {
     expect(render([task({ status: 'riding' })])).not.toContain('section-menu')
     expect(
