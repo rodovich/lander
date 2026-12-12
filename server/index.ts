@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { serve } from '@hono/node-server'
+import { Readable } from 'node:stream'
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
   readdir,
@@ -135,10 +136,10 @@ import {
 import {
   saveAttachment,
   readAttachmentMeta,
-  readAttachmentBytes,
-  sanitizeName,
+  openAttachment,
   isAttachmentId,
   AttachmentTooLargeError,
+  MAX_ATTACHMENT_BYTES,
   type Attachment,
 } from './attachments'
 import {
@@ -2443,37 +2444,30 @@ app.get('/api/:project/flows/:name', async (c) => {
   }
 })
 
-// Upload one or more file/image attachments to a project's durable blob store,
-// returning their refs ({id,name,mime,size}). The browser (paperclip) and the
-// `lander --attach` CLI both POST here as multipart/form-data; each `file` part
-// becomes one attachment. Only an identified caller may upload — the human
-// (UI token) or an authenticated task — so an anon request can't fill the store.
-// A follow-up POST /tasks or /messages carries the returned ids to associate them
-// with a message. Over-size files 413; the whole request fails if any part does.
+// Both upload routes take one file per request as the raw body, typed by its
+// content-type and named by the `name` query parameter, so it streams to disk.
+// A declared over-size length is refused before reading: once the server answers
+// mid-body, the client may see a reset connection instead of the 413.
+async function saveUpload(c: Context, project: Project): Promise<Attachment> {
+  if (Number(c.req.header('content-length')) > MAX_ATTACHMENT_BYTES)
+    throw new AttachmentTooLargeError()
+  return saveAttachment(project.attachmentsDir, {
+    name: c.req.query('name'),
+    mime: c.req.header('content-type'),
+    body: c.req.raw.body ?? [],
+  })
+}
+
+// Upload a file/image attachment to a project's durable blob store, returning
+// its ref ({id,name,mime,size}). Only an identified caller may upload — the
+// human (UI token) or an authenticated task — so an anon request can't fill the
+// store. A follow-up POST /tasks or /messages carries the returned ids to
+// associate them with a message.
 app.post('/api/:project/attachments', async (c) => {
   const project = PROJECT_BY_SLUG.get(c.req.param('project'))
   if (!project) return c.json({ error: 'unknown project' }, 404)
   try {
-    const body = await c.req.parseBody({ all: true })
-    // `all: true` yields a single value or an array per field; normalize the
-    // `file` field to a flat list of the File parts the multipart body carried.
-    const raw = body['file'] ?? body['files']
-    const parts = (Array.isArray(raw) ? raw : [raw]).filter(
-      (p): p is File => p instanceof File,
-    )
-    if (!parts.length) return c.json({ error: 'no files in upload' }, 400)
-    const attachments: Attachment[] = []
-    for (const part of parts) {
-      const bytes = new Uint8Array(await part.arrayBuffer())
-      attachments.push(
-        await saveAttachment(project.attachmentsDir, {
-          name: part.name,
-          mime: part.type,
-          bytes,
-        }),
-      )
-    }
-    return c.json({ attachments }, 201)
+    return c.json({ attachment: await saveUpload(c, project) }, 201)
   } catch (e) {
     if (e instanceof AttachmentTooLargeError)
       return c.json({ error: e.message }, 413)
@@ -2496,22 +2490,15 @@ app.get('/api/:project/attachments/:id', async (c) => {
   const id = c.req.param('id')
   if (!isAttachmentId(id)) return c.json({ error: 'invalid attachment id' }, 400)
   const meta = await readAttachmentMeta(project.attachmentsDir, id)
-  const bytes = meta && (await readAttachmentBytes(project.attachmentsDir, id))
+  const bytes = meta && (await openAttachment(project.attachmentsDir, id))
   if (!meta || !bytes) return c.json({ error: 'attachment not found' }, 404)
-  // Hand Hono a plain ArrayBuffer view of the blob (a Node Buffer isn't one of
-  // c.body's accepted body types).
-  const ab = bytes.buffer.slice(
-    bytes.byteOffset,
-    bytes.byteOffset + bytes.byteLength,
-  ) as ArrayBuffer
-  return c.body(ab, 200, {
+  return c.body(Readable.toWeb(bytes) as ReadableStream, 200, {
     'content-type': meta.mime,
     'content-length': String(meta.size),
   })
 })
 
-// Attach a file a task produced to the turn that produced it. Multipart: a `file`
-// part plus an optional `name` text field.
+// Attach a file a task produced to the turn that produced it.
 //
 // Auth is narrower than the plain project upload, and that is the load-bearing
 // part: uploading a blob is a project-wide right, but writing a ref onto task T's
@@ -2535,24 +2522,7 @@ app.post('/api/:project/tasks/:id/attachments', async (c) => {
         403,
       )
 
-    const body = await c.req.parseBody()
-    const part = body['file']
-    if (!(part instanceof File))
-      return c.json({ error: 'no file in upload' }, 400)
-    // The name is display-only here — the ref resolves by blob id — so it needs
-    // sanitizing but no addressability check: nothing routes by it.
-    const rawName =
-      typeof body['name'] === 'string' && body['name'].trim()
-        ? body['name']
-        : part.name
-    const name = sanitizeName(rawName)
-
-    const bytes = new Uint8Array(await part.arrayBuffer())
-    const blob = await saveAttachment(project.attachmentsDir, {
-      name,
-      mime: part.type,
-      bytes,
-    })
+    const blob = await saveUpload(c, project)
 
     const now = new Date().toISOString()
     let hosted = false

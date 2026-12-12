@@ -248,10 +248,11 @@ describe('lander attachment', () => {
     // Posted to the task's own attachment route, authenticated as that task.
     expect(stub.captured).toHaveLength(1)
     const [req] = stub.captured
-    expect(req.url).toBe('/api/proj/tasks/task-1/attachments')
+    expect(req.url).toBe('/api/proj/tasks/task-1/attachments?name=report.md')
     expect(req.headers['x-lander-task']).toBe('task-1')
     expect(req.headers['x-lander-token']).toBe('secret')
-    expect(req.body).toContain('# hi')
+    expect(req.headers['content-type']).toBe('text/markdown')
+    expect(req.body).toBe('# hi\n')
 
     // Cached into the local store, so `cat` works with no round-trip and the
     // manifest lists it alongside the inputs the daemon materialized.
@@ -290,9 +291,9 @@ describe('lander attachment', () => {
       LANDER_FILES_DIR: dir,
     })
     expect(code).toBe(0)
-    expect(stub.captured.map((c) => c.body.includes('filename="b.png"'))).toEqual([
-      false,
-      true,
+    expect(stub.captured.map((c) => [c.url, c.body])).toEqual([
+      ['/api/proj/tasks/task-1/attachments?name=a.png', 'A'],
+      ['/api/proj/tasks/task-1/attachments?name=b.png', 'B'],
     ])
     expect(stdout.trim().split('\n')).toEqual(['a.png  blob-0  1', 'b.png  blob-1  1'])
   })

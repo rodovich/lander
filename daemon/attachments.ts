@@ -5,9 +5,11 @@
 // manifest block with local image paths. Pure of the run manager's wiring so
 // the fetch is injectable for tests.
 
-import { mkdir, readFile, writeFile, stat } from 'node:fs/promises'
+import { createWriteStream } from 'node:fs'
+import { mkdir, readFile, rename, writeFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { pipeline } from 'node:stream/promises'
 import type { AttachmentRef } from '../server/protocol'
 
 // Where a task's materialized blobs live on the daemon host. Cached across turns
@@ -39,7 +41,9 @@ export type MaterializedFiles = {
   manifestBlock: string
 }
 
-type FetchBytes = (ref: AttachmentRef) => Promise<Uint8Array>
+type FetchBody = (
+  ref: AttachmentRef,
+) => Promise<Iterable<Uint8Array> | AsyncIterable<Uint8Array>>
 
 // Fetch and cache this turn's attachment blobs, refresh manifest.json (the union
 // of every attachment the task has ever carried, so `lander attachment ls`/`cat` see
@@ -47,20 +51,23 @@ type FetchBytes = (ref: AttachmentRef) => Promise<Uint8Array>
 export async function materializeAttachments(opts: {
   filesDir: string
   attachments: AttachmentRef[]
-  fetchBytes: FetchBytes
+  fetchBody: FetchBody
   // The run these attachments arrive on, stamped onto their manifest rows.
   run?: string
   fileExists?: (p: string) => Promise<boolean>
 }): Promise<MaterializedFiles> {
-  const { filesDir, attachments, fetchBytes } = opts
+  const { filesDir, attachments, fetchBody } = opts
   const exists = opts.fileExists ?? defaultFileExists
   await mkdir(filesDir, { recursive: true })
 
+  // Written aside and renamed into place, so a fetch cut off midway can't leave
+  // a truncated file that the existence check would then trust.
   for (const ref of attachments) {
     const dest = path.join(filesDir, ref.id)
     if (await exists(dest)) continue
-    const bytes = await fetchBytes(ref)
-    await writeFile(dest, bytes)
+    const partial = `${dest}.part`
+    await pipeline(await fetchBody(ref), createWriteStream(partial))
+    await rename(partial, dest)
   }
 
   await refreshManifest(filesDir, attachments, opts.run)

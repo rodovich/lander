@@ -6,7 +6,14 @@
 // LANDER_TASK, and LANDER_TOKEN (the per-task secret that authenticates these
 // callbacks).
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  openAsBlob,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
@@ -102,28 +109,35 @@ function guessMime(file) {
   )
 }
 
+// A Blob that reads the file from disk only as fetch sends it.
+async function fileBlob(path, type) {
+  try {
+    return await openAsBlob(path, { type })
+  } catch {
+    die(`cannot read file: ${path}`)
+  }
+}
+
+async function uploadFile(project, route, blob, name) {
+  const res = await request(project, `${route}?name=${encodeURIComponent(name)}`, {
+    method: 'POST',
+    body: blob,
+  })
+  return res.json().catch(() => ({}))
+}
+
 // Upload local files to the project's durable store, returning their attachment
-// ids for a follow-up launch/send. Multipart, authenticated as the calling task
-// (or the UI, if those headers are absent). Dies on a missing file or a rejected
-// upload.
+// ids for a follow-up launch/send, authenticated as the calling task. Dies on a
+// missing file or a rejected upload.
 async function uploadAttachments(project, paths) {
   if (!API) die('not inside a lander task (LANDER_API unset)')
-  const fd = new FormData()
-  for (const p of paths) {
-    let bytes
-    try {
-      bytes = readFileSync(p)
-    } catch {
-      die(`cannot read file: ${p}`)
-    }
-    fd.append('file', new Blob([bytes], { type: guessMime(p) }), basename(p))
+  const blobs = await Promise.all(paths.map((p) => fileBlob(p, guessMime(p))))
+  const ids = []
+  for (const [i, p] of paths.entries()) {
+    const body = await uploadFile(project, '/attachments', blobs[i], basename(p))
+    ids.push(body.attachment.id)
   }
-  const res = await request(project, '/attachments', {
-    method: 'POST',
-    body: fd,
-  })
-  const body = await res.json().catch(() => ({}))
-  return (body.attachments ?? []).map((a) => a.id)
+  return ids
 }
 
 // Every attachment this task has: inputs the daemon materialized and outputs
@@ -140,11 +154,13 @@ function readManifest() {
 
 // The daemon's manifest refresh unions by id rather than overwriting, so a row
 // written here survives the next turn's materialization.
-function writeToLocalStore(ref, bytes) {
+function writeToLocalStore(ref, pathOrBytes) {
   if (!FILES_DIR) return false
   try {
     mkdirSync(FILES_DIR, { recursive: true })
-    writeFileSync(join(FILES_DIR, ref.id), bytes)
+    if (typeof pathOrBytes === 'string')
+      copyFileSync(pathOrBytes, join(FILES_DIR, ref.id))
+    else writeFileSync(join(FILES_DIR, ref.id), pathOrBytes)
     const manifest = readManifest().filter((a) => a && a.id !== ref.id)
     manifest.push({
       id: ref.id,
@@ -216,34 +232,18 @@ function requireTask() {
 
 async function putAttachment(pathOrBytes, { name, mime } = {}) {
   requireTask()
-  let bytes
   let filename
+  let blob
   if (typeof pathOrBytes === 'string') {
-    try {
-      bytes = readFileSync(pathOrBytes)
-    } catch {
-      die(`cannot read file: ${pathOrBytes}`)
-    }
     filename = name || basename(pathOrBytes)
-    mime ||= guessMime(pathOrBytes)
+    blob = await fileBlob(pathOrBytes, mime || guessMime(pathOrBytes))
   } else {
-    bytes = pathOrBytes
     filename = name || 'file'
+    blob = new Blob([pathOrBytes], { type: mime || 'application/octet-stream' })
   }
-  const fd = new FormData()
-  fd.append(
-    'file',
-    new Blob([bytes], { type: mime || 'application/octet-stream' }),
-    filename,
-  )
-  if (name) fd.append('name', name)
-  const res = await request(PROJECT, `/tasks/${TASK}/attachments`, {
-    method: 'POST',
-    body: fd,
-  })
-  const body = await res.json().catch(() => ({}))
+  const body = await uploadFile(PROJECT, `/tasks/${TASK}/attachments`, blob, filename)
   const ref = body.attachment
-  writeToLocalStore(ref, bytes)
+  writeToLocalStore(ref, pathOrBytes)
   // Stored, but with no turn to hang it on nothing will render it — so an agent
   // that meant to show the user a file hears that the user will not see one.
   if (body.hosted === false)

@@ -2189,71 +2189,69 @@ describe('acting task coordination history', () => {
   })
 })
 
-describe('attachments', () => {
-  async function upload(
-    files: { name: string; type: string; bytes: Uint8Array }[],
-    headers: Record<string, string> = { 'x-lander-ui-token': UI_TOKEN },
-  ): Promise<Response> {
-    const fd = new FormData()
-    for (const f of files)
-      fd.append(
-        'file',
-        new File([f.bytes as BlobPart], f.name, { type: f.type }),
-      )
-    return app.request(`/api/${slug}/attachments`, {
+function postFile(
+  route: string,
+  file: { name: string; type: string; bytes: Uint8Array },
+  headers: Record<string, string> = { 'x-lander-ui-token': UI_TOKEN },
+): Promise<Response> {
+  return Promise.resolve(
+    app.request(`/api/${slug}${route}?name=${encodeURIComponent(file.name)}`, {
       method: 'POST',
-      headers,
-      body: fd,
-    })
-  }
+      headers: { 'content-type': file.type, ...headers },
+      body: file.bytes as BodyInit,
+    }),
+  )
+}
+
+describe('attachments', () => {
+  const upload = (
+    file: { name: string; type: string; bytes: Uint8Array },
+    headers?: Record<string, string>,
+  ) => postFile('/attachments', file, headers)
 
   it('uploads a file and streams it back with its mime', async () => {
     const bytes = new TextEncoder().encode('a,b\n1,2\n')
-    const res = await upload([{ name: 'data.csv', type: 'text/csv', bytes }])
+    const res = await upload({ name: 'data.csv', type: 'text/csv', bytes })
     expect(res.status).toBe(201)
-    const { attachments } = (await res.json()) as {
-      attachments: { id: string; name: string; mime: string; size: number }[]
+    const { attachment } = (await res.json()) as {
+      attachment: { id: string; name: string; mime: string; size: number }
     }
-    expect(attachments).toHaveLength(1)
-    expect(attachments[0]).toMatchObject({
+    expect(attachment).toMatchObject({
       name: 'data.csv',
       mime: 'text/csv',
       size: bytes.byteLength,
     })
 
-    const dl = await app.request(
-      `/api/${slug}/attachments/${attachments[0].id}`,
-      { headers: { 'x-lander-ui-token': UI_TOKEN } },
-    )
+    const dl = await app.request(`/api/${slug}/attachments/${attachment.id}`, {
+      headers: { 'x-lander-ui-token': UI_TOKEN },
+    })
     expect(dl.status).toBe(200)
     expect(dl.headers.get('content-type')).toBe('text/csv')
+    expect(dl.headers.get('content-length')).toBe(String(bytes.byteLength))
     expect(new Uint8Array(await dl.arrayBuffer())).toEqual(bytes)
   })
 
-  it('accepts several files in one upload', async () => {
-    const res = await upload([
-      { name: 'a.txt', type: 'text/plain', bytes: new Uint8Array([1]) },
-      { name: 'b.txt', type: 'text/plain', bytes: new Uint8Array([2, 3]) },
-    ])
-    const { attachments } = (await res.json()) as { attachments: unknown[] }
-    expect(attachments).toHaveLength(2)
+  it('refuses a declared over-size upload with a 413', async () => {
+    const res = await upload(
+      { name: 'big.bin', type: 'application/octet-stream', bytes: new Uint8Array([1]) },
+      { 'x-lander-ui-token': UI_TOKEN, 'content-length': String(1024 ** 3) },
+    )
+    expect(res.status).toBe(413)
   })
 
   it('rejects an anonymous upload', async () => {
     const res = await upload(
-      [{ name: 'x', type: 'text/plain', bytes: new Uint8Array([1]) }],
+      { name: 'x', type: 'text/plain', bytes: new Uint8Array([1]) },
       {},
     )
     expect(res.status).toBe(401)
   })
 
   it('rejects an anonymous download', async () => {
-    const { attachments } = (await (
-      await upload([{ name: 'x', type: 'text/plain', bytes: new Uint8Array([1]) }])
-    ).json()) as { attachments: { id: string }[] }
-    const res = await app.request(
-      `/api/${slug}/attachments/${attachments[0].id}`,
-    )
+    const { attachment } = (await (
+      await upload({ name: 'x', type: 'text/plain', bytes: new Uint8Array([1]) })
+    ).json()) as { attachment: { id: string } }
+    const res = await app.request(`/api/${slug}/attachments/${attachment.id}`)
     expect(res.status).toBe(403)
   })
 
@@ -2265,9 +2263,9 @@ describe('attachments', () => {
   })
 
   it('associates uploaded attachments with a deferred message (no drive)', async () => {
-    const { attachments } = (await (
-      await upload([{ name: 'p.png', type: 'image/png', bytes: new Uint8Array([1, 2]) }])
-    ).json()) as { attachments: { id: string }[] }
+    const { attachment } = (await (
+      await upload({ name: 'p.png', type: 'image/png', bytes: new Uint8Array([1, 2]) })
+    ).json()) as { attachment: { id: string } }
 
     // Seed a paced task so the send has a target and doesn't need a daemon.
     const pacedId = 'paced-attach-task'
@@ -2291,14 +2289,14 @@ describe('attachments', () => {
     const res = await post(`/api/${slug}/tasks/${pacedId}/messages`, {
       message: 'look at this',
       date: '2999-01-01T00:00:00.000Z',
-      attachments: attachments.map((a) => a.id),
+      attachments: [attachment.id],
     })
     expect(res.status).toBe(200)
     const raw = JSON.parse(
       await readFile(path.join(tasksDir, `${pacedId}.json`), 'utf8'),
     )
     expect(raw.scheduledMessages[0].attachments).toHaveLength(1)
-    expect(raw.scheduledMessages[0].attachments[0].id).toBe(attachments[0].id)
+    expect(raw.scheduledMessages[0].attachments[0].id).toBe(attachment.id)
   })
 
   it('rejects a task created with an unknown attachment id', async () => {
@@ -2351,20 +2349,11 @@ describe('task attachments (a task attaching its own output)', () => {
     )
   }
 
-  async function attach(
+  const attach = (
     id: string,
     file: { name: string; type: string; bytes: Uint8Array },
-    opts: { name?: string; headers?: Record<string, string> } = {},
-  ): Promise<Response> {
-    const fd = new FormData()
-    fd.append('file', new File([file.bytes as BlobPart], file.name, { type: file.type }))
-    if (opts.name) fd.append('name', opts.name)
-    return app.request(`/api/${slug}/tasks/${id}/attachments`, {
-      method: 'POST',
-      headers: opts.headers ?? { 'x-lander-ui-token': UI_TOKEN },
-      body: fd,
-    })
-  }
+    opts: { headers?: Record<string, string> } = {},
+  ) => postFile(`/tasks/${id}/attachments`, file, opts.headers)
 
   const raw = async (id: string) =>
     JSON.parse(await readFile(path.join(tasksDir, `${id}.json`), 'utf8'))
@@ -2495,22 +2484,13 @@ describe('task attachments (a task attaching its own output)', () => {
     expect(flow.attachments!.map((x) => x.name)).toEqual(['mine.txt'])
   })
 
-  it('404s an unknown task and 400s a bodyless post', async () => {
-    const id = 'att-edge'
-    await seedTask(id)
+  it('404s an unknown task', async () => {
     const missing = await attach('no-such-task', {
       name: 'x.txt',
       type: 'text/plain',
       bytes: new Uint8Array([1]),
     })
     expect(missing.status).toBe(404)
-
-    const empty = await app.request(`/api/${slug}/tasks/${id}/attachments`, {
-      method: 'POST',
-      headers: { 'x-lander-ui-token': UI_TOKEN },
-      body: new FormData(),
-    })
-    expect(empty.status).toBe(400)
   })
 })
 

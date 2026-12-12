@@ -400,10 +400,10 @@ function hookStateDir(slug: string): string {
 // Fetch an attachment's bytes from the server's authed download endpoint,
 // authenticating as the task (the same LANDER_TOKEN/headers the in-task CLI
 // sends). The run's env carries the API base and identity.
-async function fetchAttachmentBytes(
+async function fetchAttachmentBody(
   env: Record<string, string>,
   ref: AttachmentRef,
-): Promise<Uint8Array> {
+): Promise<AsyncIterable<Uint8Array>> {
   const api = env.LANDER_API
   const project = env.LANDER_PROJECT
   if (!api || !project)
@@ -412,9 +412,9 @@ async function fetchAttachmentBytes(
     `${api}/api/${project}/attachments/${encodeURIComponent(ref.id)}`,
     { headers: taskApiHeaders(env) },
   )
-  if (!res.ok)
+  if (!res.ok || !res.body)
     throw new Error(`attachment ${ref.id}: ${res.status} ${res.statusText}`)
-  return new Uint8Array(await res.arrayBuffer())
+  return res.body
 }
 
 // Materialize a run's attachments into its per-task files dir and build the
@@ -427,7 +427,7 @@ async function materialize(
   return materializeAttachments({
     filesDir,
     attachments: msg.attachments,
-    fetchBytes: (ref) => fetchAttachmentBytes(msg.env, ref),
+    fetchBody: (ref) => fetchAttachmentBody(msg.env, ref),
     run: msg.runId,
   })
 }

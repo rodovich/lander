@@ -1005,7 +1005,7 @@ describe('ctx runtime — orchestration', () => {
     }
   })
 
-  it('puts an attachment as multipart and returns the stored ref', async () => {
+  it('puts an attachment as the raw body and returns the stored ref', async () => {
     const h = withApi()
     const calls = fakeFetch({ attachment: { id: 'att-1', name: 'diff.patch' } })
     try {
@@ -1017,17 +1017,19 @@ describe('ctx runtime — orchestration', () => {
         expect(updates(h.events).length).toBeGreaterThan(0)
         return { exitCode: 0 }
       })
-      expect(calls[0].url).toBe(`${API}/api/proj/tasks/task-1/attachments`)
+      expect(calls[0].url).toBe(
+        `${API}/api/proj/tasks/task-1/attachments?name=diff.patch`,
+      )
       expect(calls[0].method).toBe('POST')
-      // No JSON content type: fetch sets the multipart boundary itself.
+      // No JSON content type: fetch takes the body's own from the Blob.
       expect(calls[0].headers).toEqual({
         'x-lander-task': 'task-1',
         'x-lander-project': 'proj',
         'x-lander-token': 'tok',
       })
-      const form = calls[0].body as FormData
-      expect(form.get('name')).toBe('diff.patch')
-      expect(await (form.get('file') as Blob).text()).toBe('+added')
+      const body = calls[0].body as Blob
+      expect(body.type).toBe('text/plain')
+      expect(await body.text()).toBe('+added')
     } finally {
       vi.unstubAllGlobals()
     }

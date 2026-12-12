@@ -141,24 +141,28 @@ export const uiHeaders = (): Record<string, string> => {
 }
 
 // Upload attachments to a project's durable store, returning their ids to thread
-// into a task-create / message POST. Multipart, so we send only the UI token
-// header (the browser sets the multipart content-type + boundary itself).
+// into a task-create / message POST. One request per file: the server takes each
+// file as a raw body so it can stream it to disk.
 export async function uploadAttachments(
   slug: string,
   files: File[],
 ): Promise<string[]> {
-  if (!files.length) return []
   const token = import.meta.env.VITE_LANDER_UI_TOKEN
-  const fd = new FormData()
-  for (const f of files) fd.append('file', f)
-  const r = await fetch(`/api/${slug}/attachments`, {
-    method: 'POST',
-    headers: token ? { 'x-lander-ui-token': token } : {},
-    body: fd,
-  })
-  const body = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(body.error ?? r.statusText)
-  return (body.attachments ?? []).map((a: { id: string }) => a.id)
+  return Promise.all(
+    files.map(async (f) => {
+      const r = await fetch(
+        `/api/${slug}/attachments?name=${encodeURIComponent(f.name)}`,
+        {
+          method: 'POST',
+          headers: token ? { 'x-lander-ui-token': token } : {},
+          body: f,
+        },
+      )
+      const body = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(body.error ?? r.statusText)
+      return body.attachment.id as string
+    }),
+  )
 }
 
 // One stored attachment's bytes, or null when the server won't serve them.

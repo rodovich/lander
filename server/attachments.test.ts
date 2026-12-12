@@ -1,11 +1,11 @@
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   saveAttachment,
   readAttachmentMeta,
-  readAttachmentBytes,
+  openAttachment,
   sanitizeName,
   isAttachmentId,
   AttachmentTooLargeError,
@@ -27,7 +27,7 @@ describe('saveAttachment', () => {
     const meta = await saveAttachment(dir, {
       name: 'data.csv',
       mime: 'text/csv',
-      bytes,
+      body: [bytes.subarray(0, 5), bytes.subarray(5)],
     })
     expect(meta).toMatchObject({
       name: 'data.csv',
@@ -49,36 +49,46 @@ describe('saveAttachment', () => {
     const meta = await saveAttachment(dir, {
       name: 'thing',
       mime: '',
-      bytes: new Uint8Array([1, 2, 3]),
+      body: [new Uint8Array([1, 2, 3])],
     })
     expect(meta.mime).toBe('application/octet-stream')
   })
 
-  it('rejects an over-size upload', async () => {
-    const bytes = new Uint8Array(MAX_ATTACHMENT_BYTES + 1)
+  it('rejects an over-size upload and leaves nothing behind', async () => {
+    const chunk = new Uint8Array(1024 * 1024)
+    async function* oversized() {
+      for (let sent = 0; sent <= MAX_ATTACHMENT_BYTES; sent += chunk.byteLength)
+        yield chunk
+    }
     await expect(
-      saveAttachment(dir, { name: 'big.bin', mime: 'application/octet-stream', bytes }),
+      saveAttachment(dir, { name: 'big.bin', mime: '', body: oversized() }),
     ).rejects.toBeInstanceOf(AttachmentTooLargeError)
+    expect(await readdir(dir)).toEqual([])
   })
 })
 
-describe('readAttachmentMeta / readAttachmentBytes', () => {
+describe('readAttachmentMeta / openAttachment', () => {
   it('round-trips a saved attachment', async () => {
     const bytes = new Uint8Array([9, 8, 7])
-    const meta = await saveAttachment(dir, { name: 'x.bin', mime: 'application/octet-stream', bytes })
+    const meta = await saveAttachment(dir, {
+      name: 'x.bin',
+      mime: 'application/octet-stream',
+      body: [bytes],
+    })
     expect(await readAttachmentMeta(dir, meta.id)).toEqual(meta)
-    expect(new Uint8Array((await readAttachmentBytes(dir, meta.id))!)).toEqual(bytes)
+    const stream = (await openAttachment(dir, meta.id))!
+    expect(new Uint8Array(Buffer.concat(await stream.toArray()))).toEqual(bytes)
   })
 
   it('returns null for an unknown id', async () => {
     expect(await readAttachmentMeta(dir, 'does-not-exist')).toBeNull()
-    expect(await readAttachmentBytes(dir, 'does-not-exist')).toBeNull()
+    expect(await openAttachment(dir, 'does-not-exist')).toBeNull()
   })
 
   it('returns null for a path-unsafe id rather than reading outside the dir', async () => {
     expect(isAttachmentId('../secret')).toBe(false)
     expect(await readAttachmentMeta(dir, '../secret')).toBeNull()
-    expect(await readAttachmentBytes(dir, '../secret')).toBeNull()
+    expect(await openAttachment(dir, '../secret')).toBeNull()
   })
 })
 

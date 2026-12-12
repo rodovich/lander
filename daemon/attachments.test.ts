@@ -28,15 +28,15 @@ const ref = (over: Partial<AttachmentRef> = {}): AttachmentRef => ({
 
 describe('materializeAttachments', () => {
   it('fetches missing blobs and lists the local image path in the prompt', async () => {
-    const fetchBytes = vi.fn(async (r: AttachmentRef) =>
+    const fetchBody = vi.fn(async (r: AttachmentRef) => [
       new TextEncoder().encode(`bytes-of-${r.id}`),
-    )
+    ])
     const out = await materializeAttachments({
       filesDir: dir,
       attachments: [ref(), ref({ id: 'img1', name: 'p.png', mime: 'image/png' })],
-      fetchBytes,
+      fetchBody,
     })
-    expect(fetchBytes).toHaveBeenCalledTimes(2)
+    expect(fetchBody).toHaveBeenCalledTimes(2)
     // Blobs written at <dir>/<id>.
     expect(await readFile(path.join(dir, 'id1'), 'utf8')).toBe('bytes-of-id1')
     expect(await readFile(path.join(dir, 'img1'), 'utf8')).toBe('bytes-of-img1')
@@ -47,27 +47,48 @@ describe('materializeAttachments', () => {
 
   it('does not re-fetch a blob already on disk (cached across turns)', async () => {
     await writeFile(path.join(dir, 'id1'), 'already-here')
-    const fetchBytes = vi.fn(async () => new Uint8Array([0]))
+    const fetchBody = vi.fn(async () => [new Uint8Array([0])])
     await materializeAttachments({
       filesDir: dir,
       attachments: [ref()],
-      fetchBytes,
+      fetchBody,
     })
-    expect(fetchBytes).not.toHaveBeenCalled()
+    expect(fetchBody).not.toHaveBeenCalled()
     expect(await readFile(path.join(dir, 'id1'), 'utf8')).toBe('already-here')
   })
 
+  it('re-fetches on the next turn after a fetch fails midway', async () => {
+    async function* cutOff() {
+      yield new TextEncoder().encode('first half')
+      throw new Error('connection reset')
+    }
+    await expect(
+      materializeAttachments({
+        filesDir: dir,
+        attachments: [ref()],
+        fetchBody: async () => cutOff(),
+      }),
+    ).rejects.toThrow('connection reset')
+
+    await materializeAttachments({
+      filesDir: dir,
+      attachments: [ref()],
+      fetchBody: async () => [new TextEncoder().encode('whole')],
+    })
+    expect(await readFile(path.join(dir, 'id1'), 'utf8')).toBe('whole')
+  })
+
   it('unions manifest.json across turns, keyed by id', async () => {
-    const fetchBytes = async () => new Uint8Array([1])
+    const fetchBody = async () => [new Uint8Array([1])]
     await materializeAttachments({
       filesDir: dir,
       attachments: [ref({ id: 'a' })],
-      fetchBytes,
+      fetchBody,
     })
     await materializeAttachments({
       filesDir: dir,
       attachments: [ref({ id: 'b', name: 'b.txt', mime: 'text/plain' })],
-      fetchBytes,
+      fetchBody,
     })
     const manifest = JSON.parse(
       await readFile(path.join(dir, 'manifest.json'), 'utf8'),
@@ -78,17 +99,17 @@ describe('materializeAttachments', () => {
 
 describe('refreshManifest run stamping', () => {
   it('stamps this run on new rows and leaves an earlier row’s run alone', async () => {
-    const fetchBytes = async () => new Uint8Array([1])
+    const fetchBody = async () => [new Uint8Array([1])]
     await materializeAttachments({
       filesDir: dir,
       attachments: [ref({ id: 'a', name: 'a.txt' })],
-      fetchBytes,
+      fetchBody,
       run: 'ride-1',
     })
     await materializeAttachments({
       filesDir: dir,
       attachments: [ref({ id: 'a', name: 'a.txt' }), ref({ id: 'b', name: 'b.txt' })],
-      fetchBytes,
+      fetchBody,
       run: 'ride-2',
     })
     const manifest = JSON.parse(

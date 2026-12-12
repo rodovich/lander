@@ -962,11 +962,9 @@ export function createCtxRuntime(
   const apiProject = start.env.LANDER_PROJECT
   const apiTask = start.env.LANDER_TASK
 
-  // `body` goes as JSON; `form` as multipart, for the routes that parse a file
-  // part.
   async function apiCall(
     path: string,
-    init?: { method?: string; body?: unknown; form?: FormData; signal?: AbortSignal },
+    init?: { method?: string; body?: unknown; file?: Blob; signal?: AbortSignal },
   ): Promise<Record<string, unknown>> {
     if (!api) throw new Error('ctx: LANDER_API is unset; no server to call')
     // BOTH buffers, before every call. This is correctness, not hygiene.
@@ -989,11 +987,11 @@ export function createCtxRuntime(
       method: init?.method ?? 'GET',
       signal: init?.signal,
       headers: {
-        ...(init?.form ? {} : { 'content-type': 'application/json' }),
+        ...(init?.file ? {} : { 'content-type': 'application/json' }),
         ...taskApiHeaders(start.env),
       },
-      ...(init?.form
-        ? { body: init.form }
+      ...(init?.file
+        ? { body: init.file }
         : init?.body !== undefined
           ? { body: JSON.stringify(init.body) }
           : {}),
@@ -1011,17 +1009,16 @@ export function createCtxRuntime(
     return body
   }
 
-  // The route takes MULTIPART, not JSON — `parseBody()` with a `file` part.
   // apiCall's flush means anything the flow has already said is the item the ref
   // lands on.
   async function putAttachment(name: string, content: string): Promise<unknown> {
-    const form = new FormData()
-    form.append('file', new Blob([content], { type: guessArtifactMime(name) }), name)
-    form.append('name', name)
-    const body = await apiCall(`/tasks/${apiTask}/attachments`, {
-      method: 'POST',
-      form,
-    })
+    const body = await apiCall(
+      `/tasks/${apiTask}/attachments?name=${encodeURIComponent(name)}`,
+      {
+        method: 'POST',
+        file: new Blob([content], { type: guessArtifactMime(name) }),
+      },
+    )
     return body.attachment
   }
 

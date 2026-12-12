@@ -6,9 +6,12 @@
 // The store is append-only: every id is referenced from conversation history, and
 // a message's record of the bytes it carried must not change under it.
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { createWriteStream } from 'node:fs'
+import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import type { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 
 // The public shape shared by the message record, the daemon manifest, and
 // `lander attachment ls`. Just enough to identify and size a file — never the bytes.
@@ -50,20 +53,43 @@ function blobFile(dir: string, id: string): string {
 }
 
 export class AttachmentTooLargeError extends Error {
-  constructor(public readonly size: number) {
-    super(`upload exceeds the ${MAX_ATTACHMENT_BYTES}-byte limit (${size} bytes)`)
+  constructor() {
+    super(`upload exceeds the ${MAX_ATTACHMENT_BYTES}-byte limit`)
     this.name = 'AttachmentTooLargeError'
   }
 }
 
-// Callers map AttachmentTooLargeError to a 413.
+// Callers map AttachmentTooLargeError to a 413. The sidecar is written last
+// because readAttachmentMeta is the store's existence check: until it lands, a
+// partly written blob is unreachable.
 export async function saveAttachment(
   attachmentsDir: string,
-  input: { name: unknown; mime: unknown; bytes: Uint8Array },
+  input: {
+    name: unknown
+    mime: unknown
+    body: Iterable<Uint8Array> | AsyncIterable<Uint8Array>
+  },
 ): Promise<Attachment> {
-  if (input.bytes.byteLength > MAX_ATTACHMENT_BYTES)
-    throw new AttachmentTooLargeError(input.bytes.byteLength)
   const id = randomUUID()
+  const blob = blobFile(attachmentsDir, id)
+  let size = 0
+  await mkdir(attachmentsDir, { recursive: true })
+  try {
+    await pipeline(
+      input.body,
+      async function* (chunks: AsyncIterable<Uint8Array>) {
+        for await (const chunk of chunks) {
+          size += chunk.byteLength
+          if (size > MAX_ATTACHMENT_BYTES) throw new AttachmentTooLargeError()
+          yield chunk
+        }
+      },
+      createWriteStream(blob),
+    )
+  } catch (e) {
+    await rm(blob, { force: true })
+    throw e
+  }
   const meta: Attachment = {
     id,
     name: sanitizeName(input.name),
@@ -71,10 +97,8 @@ export async function saveAttachment(
       typeof input.mime === 'string' && input.mime.trim()
         ? input.mime.trim().slice(0, 255)
         : 'application/octet-stream',
-    size: input.bytes.byteLength,
+    size,
   }
-  await mkdir(attachmentsDir, { recursive: true })
-  await writeFile(blobFile(attachmentsDir, id), input.bytes)
   await writeFile(metaFile(attachmentsDir, id), JSON.stringify(meta, null, 2))
   return meta
 }
@@ -95,15 +119,14 @@ export async function readAttachmentMeta(
   }
 }
 
-// Read an attachment's raw bytes, or null if it's missing. Serves the GET
-// download endpoint (browser + daemon).
-export async function readAttachmentBytes(
+// Serves the GET download endpoint.
+export async function openAttachment(
   attachmentsDir: string,
   id: string,
-): Promise<Buffer | null> {
+): Promise<Readable | null> {
   if (!isAttachmentId(id)) return null
   try {
-    return await readFile(blobFile(attachmentsDir, id))
+    return (await open(blobFile(attachmentsDir, id))).createReadStream()
   } catch {
     return null
   }
