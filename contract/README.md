@@ -11,6 +11,10 @@ npm run test:contract                                  # every CLI
 npm run test:contract -- contract/claude.contract.ts   # one
 ```
 
+From inside a lander task, `npm test -- --config vitest.contract.config.ts`
+runs the same suite without the extra permission `npm run test:contract`
+needs.
+
 They make live model calls — a full run costs a few cents of Claude usage (on
 Haiku) and a handful of low-effort Codex and Antigravity turns — and need each
 CLI installed and signed in. A suite whose CLI is missing skips itself; each
@@ -92,7 +96,7 @@ hook firing. Those get no retry.
 Declare it with `modelIt` (`live.ts`) when the model's choices can fail it as
 well: a turn that must call a particular tool, follow numbered steps, start a
 subagent, or reply with given words. `modelIt` retries once and lists a test
-that passed only on its retry at the end of the run, under "Passed only on
+that passed only on its retry in the end-of-run summary, under "Passed only on
 retry (flaky)". A retry does not re-run `beforeAll`, so a test asserting on
 turns driven there gains nothing from it; keep those turns to
 instructions a model follows reliably, and declare their tests with `it`.
@@ -116,6 +120,29 @@ rerun can pass or fail for reasons the failed run did not have.
 A test listed as flaky passed, but its first attempt's output is in the same
 directory. A test that keeps appearing there needs a look: its instructions
 may be too loose for the model, or the CLI may be failing intermittently.
+
+## The run ends with each CLI's result against its last green version
+
+The end of every run prints, per CLI, the version it ran against, whether it
+passed, and the version that last passed, with the tests that passed only on
+retry. A run of every file with no `-t` filter that passes all of a CLI's
+suites records that version as its last green in
+`contract/runs/last-green.json`. Declare a CLI's suite with `describeCli`
+(`live.ts`), which titles it with the version, skips it when the CLI is
+missing, and tags it for the summary. When a CLI fails, the gap between the two
+versions bounds which release changed it.
+
+Run with `vitest.contract-changed.config.ts` to skip the suites of every CLI
+still at its last green version:
+
+```sh
+npm test -- --config vitest.contract-changed.config.ts
+```
+
+That catches a CLI update the day it lands without spending turns on
+unchanged CLIs. It cannot catch a change on the provider's side (a usage
+endpoint's shape, a model's behavior) under an unchanged CLI, so keep a
+periodic full run as well.
 
 The setup strips `LANDER_*` from the environment and the harness points the
 flows at an unreachable API and a stub `lander`, so a probe turn run from inside

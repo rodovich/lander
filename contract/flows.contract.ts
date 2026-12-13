@@ -3,7 +3,7 @@
 
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it } from 'vitest'
 import { runAssist, type AssistProvider } from '../daemon/assist'
 import { materializeAttachments } from '../daemon/attachments'
 import { FLOW_MODULES } from '../daemon/flows'
@@ -11,7 +11,7 @@ import type { UsageBody } from '../server/usage'
 import { FLOW_CONTRACTS } from './flows'
 import {
   TASK_PROMPT,
-  cliVersion,
+  describeCli,
   driveLive,
   landerStub,
   modelIt,
@@ -42,8 +42,7 @@ function checkWindows(body: UsageBody | null): void {
 for (const name of Object.keys(FLOW_MODULES)) {
   const contract = FLOW_CONTRACTS[name]
   if (!contract) continue
-  const version = cliVersion(name)
-  describe.skipIf(!version)(`${name} flow contract (${version})`, () => {
+  await describeCli(name, `${name} flow contract`, () => {
     const lander = landerStub()
     const build = (env?: NodeJS.ProcessEnv) =>
       FLOW_MODULES[name].create({

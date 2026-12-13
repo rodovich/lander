@@ -1,12 +1,12 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { agyLogRefusals, agyProjectFile, agyProjectId, makeFlow, onGrant } from '../daemon/flows/agy'
 import { blockedRequests, type BlockedItem } from '../src/permissions'
 import {
   INERT_ENV,
   TASK_PROMPT,
-  cliVersion,
+  describeCli,
   driveLive,
   landerStub,
   modelIt,
@@ -15,9 +15,7 @@ import {
   scratchDir,
 } from './live'
 
-const VERSION = cliVersion('agy')
-
-describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
+await describeCli('agy', 'agy contract', () => {
   const flow = makeFlow({
     taskPromptTemplate: TASK_PROMPT,
     readProjectDoc: () => undefined,

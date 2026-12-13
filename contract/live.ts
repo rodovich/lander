@@ -11,7 +11,6 @@
 
 import { spawnSync } from 'node:child_process'
 import {
-  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -22,27 +21,21 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { TestRunner, inject, it, onTestFinished, type TestContext } from 'vitest'
+import { TestRunner, describe, inject, it, onTestFinished, type TestContext } from 'vitest'
 import type { MaterializedFiles } from '../daemon/attachments'
 import { createCtxRuntime, type Ctx, type TurnResult } from '../daemon/flows/ctx'
 import { applyEvents } from '../daemon/flows/testTask'
 import type { HostEvent } from '../daemon/host-protocol'
 import type { AttachmentRef, StartRunMessage } from '../server/protocol'
 import type { Ride } from '../server/tasks'
-import { FLAKY_LOG } from './global-setup'
+import { cliVersion } from '../flow/cli-version'
+import { readLastGreen } from './versions'
 import { recordingSpawn, saveChildOutput, saveOutput } from './output'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 
 // The production task prompt, so probe turns carry what real turns carry.
 export const TASK_PROMPT = readFileSync(path.join(ROOT, 'server', 'task-prompt.md'), 'utf8').trim()
-
-// The version a CLI reports, or undefined when it isn't installed. Suites skip
-// themselves on undefined and name the version they ran against otherwise.
-export function cliVersion(cmd: string): string | undefined {
-  const r = spawnSync(cmd, ['--version'], { encoding: 'utf8' })
-  return r.status === 0 ? r.stdout.trim() : undefined
-}
 
 // A fresh directory under the OS temp root; `git: true` makes it a repo, which
 // both CLIs treat as a trusted workspace. realpath'd so paths the CLIs report
@@ -55,18 +48,26 @@ export function scratchDir({ git }: { git: boolean }): string {
 
 // A test that the model's choices can fail as well as a change in the CLI: it
 // may skip a step, pick another tool, or word a reply differently. The test
-// gets one retry, and a pass on the retry is logged to the run directory for
-// the end-of-run flaky list. A retry repeats the test and its beforeEach and
-// afterEach hooks but not beforeAll, so it helps only a test that drives its
-// own turns.
+// gets one retry, and the end-of-run summary lists a pass on the retry as
+// flaky. A retry repeats the test and its beforeEach and afterEach hooks but
+// not beforeAll, so it helps only a test that drives its own turns.
 export function modelIt(name: string, fn: (ctx: TestContext) => unknown): void {
-  it(name, { retry: 1 }, async (ctx) => {
-    ctx.onTestFinished(() => {
-      if (ctx.task.result?.state !== 'pass' || !ctx.task.result.retryCount) return
-      appendFileSync(path.join(inject('contractRunDir'), FLAKY_LOG), ctx.task.fullName + '\n')
-    })
-    await fn(ctx)
-  })
+  it(name, { retry: 1 }, fn)
+}
+
+// A suite for one CLI, titled with the version it runs against. It skips when
+// the CLI is not installed or, under vitest.contract-changed.config.ts, is
+// still at its last green version. Its meta names the CLI and version for the
+// end-of-run summary.
+export async function describeCli(cli: string, title: string, fn: () => void): Promise<void> {
+  const version = await cliVersion(cli)
+  const unchanged =
+    inject('contractChangedOnly') && version !== undefined && readLastGreen()[cli]?.version === version
+  describe.skipIf(!version || unchanged)(
+    `${title} (${version ?? 'not installed'})`,
+    { meta: { cli, cliVersion: version } },
+    fn,
+  )
 }
 
 export type StubCall = {

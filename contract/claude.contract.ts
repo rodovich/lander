@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 import { makeFlow } from '../daemon/flows/claude'
 import type { Item } from '../server/tasks'
 import {
   INERT_ENV,
   TASK_PROMPT,
-  cliVersion,
+  describeCli,
   driveLive,
   landerStub,
   modelIt,
@@ -13,9 +13,7 @@ import {
   type LiveTurn,
 } from './live'
 
-const VERSION = cliVersion('claude')
-
-describe.skipIf(!VERSION)(`claude contract (${VERSION})`, () => {
+await describeCli('claude', 'claude contract', () => {
   const lander = landerStub()
   const flow = makeFlow({
     landerBin: lander.bin,

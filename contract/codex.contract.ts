@@ -1,16 +1,21 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 import { makeFlow, readThreadSettings } from '../daemon/flows/codex'
 import { captureDriverTurn } from '../daemon/flows/testCtx'
-import { TASK_PROMPT, cliVersion, driveLive, modelIt, runJsonl, scratchDir } from './live'
-
-const VERSION = cliVersion('codex')
+import {
+  TASK_PROMPT,
+  describeCli,
+  driveLive,
+  modelIt,
+  runJsonl,
+  scratchDir,
+} from './live'
 
 // Probes don't need depth; keep their reasoning (and quota) small.
 const PROBE_CONFIG = ['model_reasoning_effort="low"']
 
-describe.skipIf(!VERSION)(`codex contract (${VERSION})`, () => {
+await describeCli('codex', 'codex contract', () => {
   const flow = makeFlow({
     taskPromptTemplate: TASK_PROMPT,
     readProjectDoc: () => undefined,

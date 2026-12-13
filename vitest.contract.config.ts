@@ -13,6 +13,9 @@ export default defineConfig({
     setupFiles: ['contract/setup.ts'],
     globalSetup: ['contract/global-setup.ts'],
     fileParallelism: false,
+    // A stray .only would let the end-of-run summary record a CLI version as
+    // green without running all of its tests.
+    allowOnly: false,
     maxConcurrency: 1,
     testTimeout: 180_000,
     hookTimeout: 60_000,
