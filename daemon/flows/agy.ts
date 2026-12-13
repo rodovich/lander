@@ -852,13 +852,17 @@ export function agyUsageBody(output: unknown): UsageBody | null {
 
 const USAGE_TIMEOUT_MS = 30_000
 
-export async function onStatus(): Promise<UsageStatus | null> {
+export async function readAgyUsage(): Promise<unknown> {
   const { stdout } = await execFileAsync(
     'agy',
     ['-p', '/usage', '--output-format', 'json'],
     { timeout: USAGE_TIMEOUT_MS },
   )
-  const body = agyUsageBody(JSON.parse(stdout))
+  return JSON.parse(stdout)
+}
+
+export async function onStatus(): Promise<UsageStatus | null> {
+  const body = agyUsageBody(await readAgyUsage())
   return body ? usageStatus(body) : null
 }
 

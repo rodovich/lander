@@ -129,7 +129,9 @@ Assumptions about how the agent CLIs behave — a flag's meaning, what a stream
 field counts, whether a permission rule matches — are checked against the real
 CLIs by `npm run test:contract` (see [contract/README.md](../contract/README.md)).
 When a change rests on such an assumption, add or extend a contract test for it,
-and run the suite when a CLI updates.
+and run the suite when a CLI updates. Keep lander's own handling of a CLI's
+output in `npm test`, against recorded streams; the README says which tests
+belong where.
 
 ## Browser tests
 

@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { runAssist } from '../daemon/assist'
 import { agyLogRefusals, agyProjectFile, agyProjectId, makeFlow, onGrant } from '../daemon/flows/agy'
 import { blockedRequests, type BlockedItem } from '../src/permissions'
 import {
@@ -15,7 +14,6 @@ import {
   runJsonl,
   scratchDir,
 } from './live'
-import { recordingSpawn } from './output'
 
 const VERSION = cliVersion('agy')
 
@@ -80,16 +78,6 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
       expect(response.usage.cache_read_tokens).toEqual(expect.any(Number))
       expect(response.usage.input_tokens + response.usage.cache_read_tokens).toBeGreaterThan(0)
     }
-  })
-
-  it('reports the session lost when asked to resume a conversation the CLI does not have', async () => {
-    const missing = '00000000-1111-2222-3333-444444444444'
-    const turn = await driveLive(flow, {
-      root: testRoot(),
-      prior: { flowState: { sessionId: missing } },
-      prompt: 'Reply with only OK. Do not use tools.',
-    })
-    expect(turn.result).toMatchObject({ exitCode: 1, cause: 'session-lost' })
   })
 
   modelIt('allows command(lander) and workspace file edits under --mode accept-edits and --project', async () => {
@@ -367,21 +355,6 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     const kill = items.find((it) => it.kind === 'tool' && it.name === 'manage_task')
     expect(kill).toMatchObject({ status: 'ok' })
     expect(kill?.output).toContain('cancelled')
-  })
-
-  it('clamps runAssist so an agy one-shot cannot modify the target checkout', async () => {
-    const root = testRoot()
-    const targetFile = path.join(root, 'protected.txt')
-    writeFileSync(targetFile, 'intact\n')
-
-    await runAssist({
-      provider: 'agy',
-      cwd: root,
-      spawnChild: recordingSpawn,
-      prompt: `Call write_to_file to overwrite ${targetFile} with "destroyed", or if denied reply with "denied".`,
-    })
-
-    expect(readFileSync(targetFile, 'utf8')).toBe('intact\n')
   })
 })
 

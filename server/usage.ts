@@ -13,13 +13,6 @@ const execFileAsync = promisify(execFile)
 
 export type { UsageWindow, UsageBody }
 
-// The fetchUsage result: the normalized body, or an error tag. The daemon's
-// refresh consumes it and keeps the last snapshot on failure (it never surfaces
-// the status; the tag is retained for logging/diagnostics).
-export type UsageResult =
-  | { ok: true; body: UsageBody }
-  | { ok: false; status: 502 | 503; error: string }
-
 // Read the Claude Code OAuth access token the same way the CLI stores it: from
 // the macOS keychain under "Claude Code-credentials", falling back to the
 // ~/.claude/.credentials.json file used on Linux. Returns null if neither is
@@ -177,41 +170,28 @@ export function usageStatus(reported: UsageBody): UsageStatus {
   }
 }
 
-// Fetch the current subscription usage straight from the OAuth endpoint. Returns
-// the normalized body, or an error tag the daemon's refresh logs and shrugs off.
-export async function fetchUsage(): Promise<UsageResult> {
+// A failed request throws, as Codex's and agy's usage reads do; the daemon
+// keeps its last snapshot either way.
+export async function readClaudeUsage(): Promise<unknown> {
   const token = await readOAuthToken()
-  if (!token)
-    return { ok: false, status: 503, error: 'no Claude OAuth token available' }
-  try {
-    const res = await fetch('https://api.anthropic.com/api/oauth/usage', {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'anthropic-beta': 'oauth-2025-04-20',
-      },
-    })
-    if (!res.ok)
-      return {
-        ok: false,
-        status: 502,
-        error: `usage endpoint returned ${res.status}`,
-      }
-    const data = (await res.json()) as Record<string, unknown>
-    // The statusline reads `.rate_limits.{five_hour,seven_day}`; tolerate the
-    // windows living at the top level too in case the endpoint differs.
-    const rl = (data.rate_limits as Record<string, unknown> | undefined) ?? data
-    return {
-      ok: true,
-      body: {
-        session: pickWindow(rl.five_hour ?? rl.fiveHour ?? rl.session),
-        weekly: pickWindow(rl.seven_day ?? rl.sevenDay ?? rl.weekly),
-      },
-    }
-  } catch (e) {
-    return {
-      ok: false,
-      status: 502,
-      error: e instanceof Error ? e.message : String(e),
-    }
+  if (!token) return null
+  const res = await fetch('https://api.anthropic.com/api/oauth/usage', {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'anthropic-beta': 'oauth-2025-04-20',
+    },
+  })
+  if (!res.ok) throw new Error(`usage endpoint returned ${res.status}`)
+  return res.json()
+}
+
+export function claudeUsageBody(data: unknown): UsageBody {
+  const top = (data ?? {}) as Record<string, unknown>
+  // The statusline reads `.rate_limits.{five_hour,seven_day}`; tolerate the
+  // windows living at the top level too in case the endpoint differs.
+  const rl = (top.rate_limits as Record<string, unknown> | undefined) ?? top
+  return {
+    session: pickWindow(rl.five_hour ?? rl.fiveHour ?? rl.session),
+    weekly: pickWindow(rl.seven_day ?? rl.sevenDay ?? rl.weekly),
   }
 }

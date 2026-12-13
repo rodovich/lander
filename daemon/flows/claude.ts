@@ -23,7 +23,7 @@ import {
   type SessionTotals,
   type Usage,
 } from 'lander/flow'
-import { fetchUsage, usageStatus, type UsageStatus } from '../../server/usage'
+import { claudeUsageBody, readClaudeUsage, usageStatus, type UsageStatus } from '../../server/usage'
 import type { Ctx, FlowMeta, GroupHandle, ToolHandle, TurnResult } from './ctx'
 import type { AgentLaunchDir, AgentLaunchDirInput } from '../agent'
 
@@ -483,8 +483,8 @@ export function resolveLaunchDir({ root }: AgentLaunchDirInput): AgentLaunchDir 
 // what a snapshot is: the credential read, the fetch, the item mapping, and when
 // to look again.
 export async function onStatus(): Promise<UsageStatus | null> {
-  const r = await fetchUsage()
-  return r.ok ? usageStatus(r.body) : null
+  const raw = await readClaudeUsage()
+  return raw === null ? null : usageStatus(claudeUsageBody(raw))
 }
 
 // An out-of-turn hook: a project grant arrives over the daemon WS with no run

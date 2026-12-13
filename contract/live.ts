@@ -23,10 +23,11 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { TestRunner, inject, it, onTestFinished, type TestContext } from 'vitest'
+import type { MaterializedFiles } from '../daemon/attachments'
 import { createCtxRuntime, type Ctx, type TurnResult } from '../daemon/flows/ctx'
 import { applyEvents } from '../daemon/flows/testTask'
 import type { HostEvent } from '../daemon/host-protocol'
-import type { StartRunMessage } from '../server/protocol'
+import type { AttachmentRef, StartRunMessage } from '../server/protocol'
 import type { Ride } from '../server/tasks'
 import { FLAKY_LOG } from './global-setup'
 import { recordingSpawn, saveChildOutput, saveOutput } from './output'
@@ -145,9 +146,12 @@ export async function driveLive(
     // Task-scope grants, as the server sends them from the task's allow list.
     allow?: string[]
     env?: Record<string, string>
+    // This turn's attachments, and materializeAttachments' result for them.
+    attachments?: AttachmentRef[]
+    materialized?: MaterializedFiles
   },
 ): Promise<LiveTurn> {
-  const prior = opts.prior
+  const { prior, materialized } = opts
   const start = {
     type: 'start-run',
     runId: `contract-run-${++runSeq}`,
@@ -159,6 +163,7 @@ export async function driveLive(
       ...(opts.allow ? { allow: opts.allow } : {}),
     },
     env: { ...opts.env, ...INERT_ENV },
+    ...(opts.attachments ? { attachments: opts.attachments } : {}),
     ...(prior?.sessionId ? { sessionId: prior.sessionId } : {}),
     ...(prior?.turnContext ? { turnContext: prior.turnContext } : {}),
     ...(prior?.flowState ? { flowState: prior.flowState } : {}),
@@ -166,7 +171,12 @@ export async function driveLive(
   } as StartRunMessage
   const events: HostEvent[] = []
   const runtime = createCtxRuntime(
-    { start, root: opts.root, cwd: opts.root },
+    {
+      start,
+      root: opts.root,
+      cwd: opts.root,
+      ...(materialized ? { filesDir: materialized.filesDir, materialized } : {}),
+    },
     { emit: (e) => events.push(e), spawn: recordingSpawn, onStderr: () => {} },
   )
   // A test that times out leaves its turn running; stop it before a retry or

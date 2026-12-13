@@ -17,6 +17,47 @@ CLI installed and signed in. A suite whose CLI is missing skips itself; each
 suite's name carries the CLI version it ran against. Run them when a CLI
 updates, or when changing code that depends on how a CLI behaves.
 
+## A contract test checks only what a live CLI can show
+
+Write a contract test for an assumption about something lander does not
+control: what an agent CLI accepts, emits, enforces or invokes, and what a
+provider's account service reports. Examples are a flag's meaning, a stream
+field's units, whether a permission rule matches, whether a hook fires and what
+it is handed, and whether a resume restores context.
+
+Test everything else elsewhere:
+
+- Lander's own logic given a CLI's output (a reducer, the fold, `usageStatus`,
+  retry scheduling) belongs in `npm test`, against recorded streams in
+  `daemon/flows/*.goldens.ts` or plain fixtures. A contract test that reaches
+  through such logic ends up asserting lander's policy, and fails whenever
+  account state makes the policy answer differently.
+- Behavior that needs a condition a test cannot cheaply cause, such as a used-up
+  quota or a usage-limit retry, belongs in `npm test` with a recorded stream
+  captured when the condition last occurred.
+- How lander behaves across the server, daemon and UI belongs in the running
+  app; see [docs/testing.md](../docs/testing.md).
+
+When a contract test fails because the CLI changed, the usual follow-up is a
+fixture or golden that captures the new output, so `npm test` covers lander's
+handling of it from then on.
+
+## A check every flow shares goes in `flows.contract.ts`
+
+`flows.contract.ts` runs the same checks against every flow in `FLOW_MODULES`,
+built the way the daemon builds it: resume with context, a lost session, usage
+accounting, the recorded model, a failed turn's exit, a non-git project, the
+usage windows, LANDER.md delivery, image attachments, and the `runAssist`
+write clamp. What differs per flow (the no-tools instruction, how to pick a
+missing model, the usage response's shape) lives in that flow's entry in
+`flows.ts`, which the suite requires for every bundled flow. Adding a flow means
+adding its entry; adding a capability every flow has means adding a check here,
+not in one flow's file.
+
+`claude.contract.ts`, `codex.contract.ts` and `agy.contract.ts` hold the checks
+for one CLI's own mechanics: Claude's hooks and subagents, Codex's strict
+config and sandbox, agy's permission refusals and checkpoints.
+
 ## Writing one
 
 Prefer driving lander's real flow with `driveLive` (`live.ts`): it runs the
