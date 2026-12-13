@@ -422,8 +422,12 @@ export function codexUsageBody(result: unknown): UsageBody | null {
   return body.session || body.weekly ? body : null
 }
 
+export function readCodexRateLimits(): Promise<unknown> {
+  return codexAppServerRequest('account/rateLimits/read', undefined)
+}
+
 export async function onStatus(): Promise<UsageStatus | null> {
-  const body = codexUsageBody(await codexAppServerRequest('account/rateLimits/read', undefined))
+  const body = codexUsageBody(await readCodexRateLimits())
   return body ? usageStatus(body) : null
 }
 

@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { makeFlow, onStatus, readThreadSettings } from '../daemon/flows/codex'
+import { codexUsageBody, makeFlow, readCodexRateLimits, readThreadSettings } from '../daemon/flows/codex'
 import { buildManifestBlock } from '../daemon/attachments'
 import { captureDriverTurn } from '../daemon/flows/testCtx'
 import {
@@ -103,10 +103,19 @@ describe.skipIf(!VERSION)(`codex contract (${VERSION})`, () => {
     }
   })
 
+  // Asserted on the app-server's answer rather than onStatus: usageStatus drops
+  // the reset of a window at 0%, so its refreshAt depends on account activity.
+  // The app-server reports a future reset for every window, used or not.
   it("reads the account's 5-hour and weekly windows from the app-server", async () => {
-    const status = await onStatus()
-    expect(status?.items.map((i) => i.id)).toEqual(['session', 'weekly'])
-    expect(Date.parse(status?.refreshAt ?? '')).toBeGreaterThan(Date.now())
+    const raw = await readCodexRateLimits()
+    const limits = (raw as { rateLimits?: Record<string, any> }).rateLimits
+    expect(limits?.primary?.windowDurationMins).toBe(300)
+    expect(limits?.secondary?.windowDurationMins).toBe(10080)
+    const body = codexUsageBody(raw)
+    for (const w of [body?.session, body?.weekly]) {
+      expect(w?.utilization).toEqual(expect.any(Number))
+      expect(Date.parse(w?.resetsAt ?? '')).toBeGreaterThan(Date.now())
+    }
   })
 
   it('opens an image from the attachment manifest by local path', async () => {
