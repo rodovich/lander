@@ -7,6 +7,7 @@ import {
   cliVersion,
   driveLive,
   landerStub,
+  modelIt,
   replyText,
   runJsonl,
   scratchDir,
@@ -64,7 +65,7 @@ describe.skipIf(!VERSION)(`claude contract (${VERSION})`, () => {
     }
   })
 
-  it('nests a resumed subagent’s reply under the current SendMessage call', async () => {
+  modelIt('nests a resumed subagent’s reply under the current SendMessage call', async () => {
     const root = scratchDir({ git: true })
     const started = await driveLive(flow, {
       root,
@@ -103,7 +104,7 @@ describe.skipIf(!VERSION)(`claude contract (${VERSION})`, () => {
     expect(turn.result).toMatchObject({ exitCode: 1, cause: 'session-lost' })
   })
 
-  it('resumes the session when the CLI stops its background work', async () => {
+  modelIt('resumes the session when the CLI stops its background work', async () => {
     const turn = await driveLive(flow, {
       root: scratchDir({ git: true }),
       allow: ['Agent', 'Bash(sleep *)'],
@@ -148,7 +149,7 @@ describe.skipIf(!VERSION)(`claude contract (${VERSION})`, () => {
 
   // The grant flow end to end: a refused call is folded as blocked with the rule
   // the UI offers, and a task holding that rule gets the same call through.
-  it('blocks a refused call, and the rule it offers lets the call through', async () => {
+  modelIt('blocks a refused call, and the rule it offers lets the call through', async () => {
     // In some 2.1.327 sessions the main agent has no WebFetch tool and fetches
     // through the web-fetch subagent, whose WebFetch call folds as its own item.
     const prompt =

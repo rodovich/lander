@@ -2,20 +2,20 @@
 
 `npm test` checks lander's side of each agent integration against recorded
 streams, so it cannot notice the agent CLI changing under it. These tests run
-lander's integrations against the real `claude` and `codex` CLIs to catch that:
-a flag renamed, a field that changes meaning, a permission rule that stops
-matching.
+lander's integrations against the real `claude`, `codex` and `agy` CLIs to
+catch that: a flag renamed, a field that changes meaning, a permission rule
+that stops matching.
 
 ```sh
-npm run test:contract                                  # both CLIs
+npm run test:contract                                  # every CLI
 npm run test:contract -- contract/claude.contract.ts   # one
 ```
 
 They make live model calls — a full run costs a few cents of Claude usage (on
-Haiku) and a handful of low-effort Codex turns — and need each CLI installed and
-signed in. A suite whose CLI is missing skips itself; each suite's name carries
-the CLI version it ran against. Run them when a CLI updates, or when changing
-code that depends on how a CLI behaves.
+Haiku) and a handful of low-effort Codex and Antigravity turns — and need each
+CLI installed and signed in. A suite whose CLI is missing skips itself; each
+suite's name carries the CLI version it ran against. Run them when a CLI
+updates, or when changing code that depends on how a CLI behaves.
 
 ## Writing one
 
@@ -38,20 +38,43 @@ fires and what it is handed.
 Spawn CLIs through `driveLive`, `runJsonl`, or `recordingSpawn` from
 `output.ts` (for code with a spawn seam, such as `runAssist`'s `spawnChild`),
 and pass any other raw answer a test asserts on (an app-server response, a
-usage endpoint's JSON) to `saveOutput`, so a failure can be diagnosed from what the CLI actually said.
+usage endpoint's JSON) to `saveOutput`, so a failure can be diagnosed from
+what the CLI actually said.
+
+## Declaring a test with `it` or `modelIt`
+
+A red run should mean the CLI changed. Declare a test with vitest's `it` when
+only the CLI or the account's service can fail it: a field's name or unit, an
+exit code, a flag `--strict-config` accepts, a session the CLI reports lost, a
+hook firing. Those get no retry.
+
+Declare it with `modelIt` (`live.ts`) when the model's choices can fail it as
+well: a turn that must call a particular tool, follow numbered steps, start a
+subagent, or reply with given words. `modelIt` retries once and lists a test
+that passed only on its retry at the end of the run, under "Passed only on
+retry (flaky)". A retry does not re-run `beforeAll`, so a test asserting on
+turns driven there gains nothing from it; keep those turns to
+instructions a model follows reliably, and declare their tests with `it`.
+
+Neither should depend on account state. Quota used, whether a usage window has
+started, and what the account ran earlier all drift between runs; assert on
+what the CLI reports regardless of them.
 
 ## Reading a failure
 
 Each run records the raw output of every CLI it spawned under
 `contract/runs/<run start time>/<test file>/<test name>/`: the argv, stdout,
 stderr and stdin of each child, and the folded task after each `driveLive`
-turn. Output recorded while no test is running, as in a `beforeAll`, goes under
-`hooks/`. A
-failing test prints its file's directory; for a failed hook, use the run
-directory printed when the run starts. Start a diagnosis there rather than by rerunning:
-account state, quota and model choices drift, and a rerun can pass or fail for
-reasons the failed run did not have. `contract/runs` is git-ignored and never
-pruned; delete old runs by hand.
+turn. Output recorded while no test is running, as in a `beforeAll`, goes
+under `hooks/`. A failing test prints its file's directory; for a failed hook,
+use the run directory printed when the run starts. Start a diagnosis there
+rather than by rerunning: account state, quota and model choices drift, and a
+rerun can pass or fail for reasons the failed run did not have.
+`contract/runs` is git-ignored and never pruned; delete old runs by hand.
+
+A test listed as flaky passed, but its first attempt's output is in the same
+directory. A test that keeps appearing there needs a look: its instructions
+may be too loose for the model, or the CLI may be failing intermittently.
 
 The setup strips `LANDER_*` from the environment and the harness points the
 flows at an unreachable API and a stub `lander`, so a probe turn run from inside

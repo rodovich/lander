@@ -10,6 +10,7 @@ import {
   cliVersion,
   driveLive,
   landerStub,
+  modelIt,
   replyText,
   runJsonl,
   scratchDir,
@@ -50,7 +51,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     process.env.PATH = origPath
   })
 
-  it('exposes per-response context sizes around a completed manual checkpoint', () => {
+  modelIt('exposes per-response context sizes around a completed manual checkpoint', () => {
     const root = testRoot()
     const marker = 'cobalt-heron-842'
     const input = [
@@ -91,9 +92,10 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     expect(turn.result).toMatchObject({ exitCode: 1, cause: 'session-lost' })
   })
 
-  it('allows command(lander) and workspace file edits under --mode accept-edits and --project', async () => {
+  modelIt('allows command(lander) and workspace file edits under --mode accept-edits and --project', async () => {
     const root = testRoot()
     const file = path.join(root, 'probe.txt')
+    const priorCalls = lander.calls().length
     const turn = await driveLive(flow, {
       root,
       prompt: [
@@ -118,13 +120,13 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     })
     expect(landerCall?.output).toContain('lander-contract-ok')
     // The agent's commands carry the task env, which an in-task lander needs.
-    expect(lander.calls()).toContainEqual(expect.objectContaining({
+    expect(lander.calls().slice(priorCalls)).toContainEqual(expect.objectContaining({
       argv: ['help'],
       env: expect.objectContaining(INERT_ENV),
     }))
   })
 
-  it('fails a command that exits non-zero, with its exit code and output', async () => {
+  modelIt('fails a command that exits non-zero, with its exit code and output', async () => {
     const root = testRoot()
     await onGrant(undefined, { projectPath: root, rule: 'command(sh)' })
     const turn = await driveLive(flow, {
@@ -139,7 +141,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     expect(call?.output).not.toContain('Command exited')
   })
 
-  it('marks an unlisted command blocked and allows it on resume after onGrant', async () => {
+  modelIt('marks an unlisted command blocked and allows it on resume after onGrant', async () => {
     const root = testRoot()
     const refused = await driveLive(flow, {
       root,
@@ -184,7 +186,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     expect(replyText(granted)).toContain('unlisted-probe')
   })
 
-  it('ends the turn at a call no rule covers, where a deny rule lets the agent carry on', async () => {
+  modelIt('ends the turn at a call no rule covers, where a deny rule lets the agent carry on', async () => {
     const run = (root: string) => {
       runJsonl('agy', [
         '-p', [
@@ -213,7 +215,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     expect(run(denied)).toBe(true)
   })
 
-  it('prompts the agent again after a refusal, so it finishes the rest of the turn', async () => {
+  modelIt('prompts the agent again after a refusal, so it finishes the rest of the turn', async () => {
     const root = testRoot()
     const after = path.join(root, 'after.txt')
     const turn = await driveLive(flow, {
@@ -232,7 +234,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     expect(turn.task.rides).toHaveLength(1)
   })
 
-  it('blocks the refused command in a batch, not the allowed one canceled with it', async () => {
+  modelIt('blocks the refused command in a batch, not the allowed one canceled with it', async () => {
     const root = testRoot()
     writeFileSync(path.join(root, 'probe.txt'), 'kept\n')
     await onGrant(undefined, { projectPath: root, rule: 'command(git status)' })
@@ -252,7 +254,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     expect(readFileSync(path.join(root, 'probe.txt'), 'utf8')).toBe('kept\n')
   })
 
-  it('closes a call after a refused one in its batch and ends the turn', async () => {
+  modelIt('closes a call after a refused one in its batch and ends the turn', async () => {
     const root = testRoot()
     await onGrant(undefined, { projectPath: root, rule: 'command(git status)' })
     const logFile = path.join(root, 'agy.log')
@@ -276,7 +278,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     expect(run.lines.find((l) => l.event === 'result')?.result?.status).toBe('SUCCESS')
   })
 
-  it('logs each refused call with the conversation and step the stream reports', async () => {
+  modelIt('logs each refused call with the conversation and step the stream reports', async () => {
     const root = testRoot()
     await onGrant(undefined, { projectPath: root, rule: 'command(lander)' })
     const logFile = path.join(root, 'agy.log')
@@ -298,7 +300,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     ])
   })
 
-  it('lets the turn run on past a subagent\'s refusal without prompting the agent again', async () => {
+  modelIt('lets the turn run on past a subagent\'s refusal without prompting the agent again', async () => {
     const root = testRoot()
     const after = path.join(root, 'after.txt')
     const turn = await driveLive(flow, {
@@ -319,7 +321,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     expect(items.filter((it) => it.kind === 'reprompt')).toEqual([])
   })
 
-  it('prompts the agent again when a second subagent is refused while the parent waits', async () => {
+  modelIt('prompts the agent again when a second subagent is refused while the parent waits', async () => {
     const root = testRoot()
     const after = path.join(root, 'after.txt')
     const turn = await driveLive(flow, {
@@ -342,7 +344,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     expect(turn.task.rides).toHaveLength(1)
   })
 
-  it('fails a background command when manage_task kills it, and reports the kill on both', async () => {
+  modelIt('fails a background command when manage_task kills it, and reports the kill on both', async () => {
     const root = testRoot()
     await onGrant(undefined, { projectPath: root, rule: 'command(sleep)' })
     const turn = await driveLive(flow, {

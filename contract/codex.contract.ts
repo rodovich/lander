@@ -8,6 +8,7 @@ import {
   TASK_PROMPT,
   cliVersion,
   driveLive,
+  modelIt,
   replyText,
   runJsonl,
   scratchDir,
@@ -120,7 +121,7 @@ describe.skipIf(!VERSION)(`codex contract (${VERSION})`, () => {
     }
   })
 
-  it('opens an image from the attachment manifest by local path', async () => {
+  modelIt('opens an image from the attachment manifest by local path', async () => {
     const filesDir = scratchDir({ git: false })
     const attachment = { id: 'image', name: 'sample.png', mime: 'image/png', size: 0 }
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAASwAAABkCAIAAACzY5qXAAACpklEQVR4nO3ToQ3DUADFwGxQUpL91wop6QblXeGzJ0sneQTf9b1vHfZ6Hh32+7x12DU/O9T87FDzs0NBCCGEEHaanx1qfnYoCCGEEMJO87NDzc8OBSGEEELYaX52qPnZoSCEEEIIO83PDjU/OxSEEEIIYaf52aHmZ4eCEEIIIew0PzvU/OxQEEIIIYSd5meHmp8dCkIIIYSw0/zsUPOzQ0EIIYQQdpqfHWp+digIIYQQwk7zs0PNzw4FIYQQQthpfnao+dmhIIQQQgg7zc8ONT87FIQQQghhp/nZoeZnh4IQQggh7DQ/O9T87FAQQgghhJ3mZ4eanx0KQgghhLDT/OxQ87NDQQghhBB2mp8dan52KAghhBDCTvOzQ83PDgUhhBBC2Gl+dqj52aEghBBCCDvNzw41PzsUhBBCCGGn+dmh5meHghBCCCHsND871PzsUBBCCCGEneZnh5qfHQpCCCGEsNP87FDzs0NBCCGEEHaanx1qfnYoCCGEEMJO87NDzc8OBSGEEELYaX52qPnZoSCEEEIIO83PDjU/OxSEEEIIYaf52aHmZ4eCEEIIIew0PzvU/OxQEEIIIYSd5meHmp8dCkIIIYSw0/zsUPOzQ0EIIYQQdpqfHWp+digIIYQQwk7zs0PNzw4FIYQQQthpfnao+dmhIIQQQgg7zc8ONT87FIQQQghhp/nZoeZnh4IQQggh7DQ/O9T87FAQQgghhJ3mZ4eanx0KQgghhLDT/OxQ87NDQQghhBB2mp8dan52KAghhBDCTvOzQ83PDgUhhBBC2Gl+dqj52aEghBBCCDvNzw41PzsUhBBCCGGn+dmh5meHghBCCCHsND871PzsUBBCCCGEneZnh5qfHQpCCCGEsNP87FDzs0NBCCGEEHaanx1qfnaoP8FH9nfmNRSiAAAAAElFTkSuQmCC', 'base64')
@@ -175,7 +176,7 @@ describe.skipIf(!VERSION)(`codex contract (${VERSION})`, () => {
     expect(r.stderr).toMatch(/unknown configuration field/)
   })
 
-  it('a task can write the workspace', async () => {
+  modelIt('a task can write the workspace', async () => {
     const root = scratchDir({ git: true })
     await driveLive(flow, {
       root,

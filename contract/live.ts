@@ -10,14 +10,25 @@
 // path exercises yet.
 
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { TestRunner, inject, it, onTestFinished, type TestContext } from 'vitest'
 import { createCtxRuntime, type Ctx, type TurnResult } from '../daemon/flows/ctx'
 import { applyEvents } from '../daemon/flows/testTask'
 import type { HostEvent } from '../daemon/host-protocol'
 import type { StartRunMessage } from '../server/protocol'
 import type { Ride } from '../server/tasks'
+import { FLAKY_LOG } from './global-setup'
 import { recordingSpawn, saveChildOutput, saveOutput } from './output'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
@@ -39,6 +50,22 @@ export function scratchDir({ git }: { git: boolean }): string {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'lander-contract-')))
   if (git) spawnSync('git', ['init', '-q'], { cwd: dir })
   return dir
+}
+
+// A test that the model's choices can fail as well as a change in the CLI: it
+// may skip a step, pick another tool, or word a reply differently. The test
+// gets one retry, and a pass on the retry is logged to the run directory for
+// the end-of-run flaky list. A retry repeats the test and its beforeEach and
+// afterEach hooks but not beforeAll, so it helps only a test that drives its
+// own turns.
+export function modelIt(name: string, fn: (ctx: TestContext) => unknown): void {
+  it(name, { retry: 1 }, async (ctx) => {
+    ctx.onTestFinished(() => {
+      if (ctx.task.result?.state !== 'pass' || !ctx.task.result.retryCount) return
+      appendFileSync(path.join(inject('contractRunDir'), FLAKY_LOG), ctx.task.fullName + '\n')
+    })
+    await fn(ctx)
+  })
 }
 
 export type StubCall = {
@@ -142,6 +169,9 @@ export async function driveLive(
     { start, root: opts.root, cwd: opts.root },
     { emit: (e) => events.push(e), spawn: recordingSpawn, onStderr: () => {} },
   )
+  // A test that times out leaves its turn running; stop it before a retry or
+  // the next test starts.
+  if (TestRunner.getCurrentTest()) onTestFinished(() => runtime.killChildren())
   await runtime.runTurn({
     onTurn: (ctx) => flow.onTurn({ ...ctx, view: async () => ({ status: 'riding' }) }),
   })
