@@ -52,11 +52,13 @@ function SectionHeader({
   anchorRef: (el: HTMLLIElement | null) => void
 }) {
   const split = row.kind === 'status' && row.split
+  const starred = row.kind === 'status' && row.status === 'starred'
   // The archive menu rides the leaf header — a date subheader, or a status
   // that isn't broken out into dates — and archives the tasks under it that
-  // canArchive offers, each with the tasks it manages.
+  // canArchive offers, each with the tasks it manages. The Starred section's
+  // tasks are archived from their status sections instead.
   const targets = row.tasks.filter(canArchive)
-  const menu = archivable && !split && targets.length > 0
+  const menu = archivable && !split && !starred && targets.length > 0
   return (
     <>
       {row.kind === 'status' && (
@@ -79,9 +81,7 @@ function SectionHeader({
           (ruleBelow ? ' rule-below' : '')
         }
       >
-        {row.kind === 'status' && row.status === 'starred' && (
-          <StarIcon filled size={13} />
-        )}
+        {starred && <StarIcon filled size={13} />}
         <span className="task-group-label">
           {row.kind === 'status' ? row.status : DATE_CATEGORY_LABELS[row.category]}
         </span>

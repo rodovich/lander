@@ -242,8 +242,12 @@ describe('TaskList section headers', () => {
     expect(html.split('class="task-menu"').length - 1).toBe(3)
   })
 
-  it('offers no archive menu on riding sections or in the archived view', () => {
+  it('offers no archive menu on riding or starred sections or in the archived view', () => {
     expect(render([task({ status: 'riding' })])).not.toContain('section-menu')
+    // The starred task's landed section keeps its menu; the Starred one has none.
+    expect(
+      render([task({ status: 'landed', starred: true })]).split('section-menu').length - 1,
+    ).toBe(1)
     expect(
       render([task({ status: 'landed', archived: true })], {}, 'archived'),
     ).not.toContain('section-menu')
