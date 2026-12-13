@@ -30,6 +30,11 @@ alongside one that allows it). Models are not deterministic: give exact
 instructions, and assert the property under test rather than incidental
 behavior around it.
 
+Where a flow points the agent CLI at `lander` (a hook command, an allowed
+command), use `landerStub` and assert on its `calls()`: the argv, stdin, cwd
+and `LANDER_*` env each invocation got. Only a live CLI shows that a hook
+fires and what it is handed.
+
 Spawn CLIs through `driveLive`, `runJsonl`, or `recordingSpawn` from
 `output.ts` (for code with a spawn seam, such as `runAssist`'s `spawnChild`),
 and pass any other raw answer a test asserts on (an app-server response, a

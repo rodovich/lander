@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { makeFlow } from '../daemon/flows/claude'
 import type { Item } from '../server/tasks'
 import {
+  INERT_ENV,
   TASK_PROMPT,
   cliVersion,
   driveLive,
@@ -10,21 +11,24 @@ import {
   runJsonl,
   scratchDir,
   type LiveTurn,
+  type StubCall,
 } from './live'
 
 const VERSION = cliVersion('claude')
 
 describe.skipIf(!VERSION)(`claude contract (${VERSION})`, () => {
+  const lander = landerStub()
   const flow = makeFlow({
-    landerBin: landerStub(),
+    landerBin: lander.bin,
     taskPromptTemplate: TASK_PROMPT,
     readProjectDoc: () => undefined,
   })
 
-  // One two-turn session, shared by the session and cost checks below.
+  // One two-turn session, shared by the session, hook and cost checks below.
   let root: string
   let first: LiveTurn
   let second: LiveTurn
+  let sessionCalls: StubCall[]
   beforeAll(async () => {
     root = scratchDir({ git: true })
     first = await driveLive(flow, {
@@ -36,6 +40,7 @@ describe.skipIf(!VERSION)(`claude contract (${VERSION})`, () => {
       prior: first.task,
       prompt: 'What codeword did I give you? Reply with just the codeword. Use no tools.',
     })
+    sessionCalls = lander.calls()
   }, 360_000)
 
   it('resumes the session it minted, with the earlier turn in context', () => {
@@ -45,6 +50,18 @@ describe.skipIf(!VERSION)(`claude contract (${VERSION})`, () => {
     expect(typeof sessionId).toBe('string')
     expect(second.task.flowState?.sessionId).toBe(sessionId)
     expect(replyText(second)).toContain('PLUM-7')
+  })
+
+  // bin/lander's record-cwd reads `cwd` from the hook's stdin and posts it with
+  // the task's LANDER_* env.
+  it("runs lander's Stop hook at the end of each turn, with the session's cwd on stdin", () => {
+    const hooks = sessionCalls.filter((c) => c.argv[0] === 'record-cwd')
+    expect(hooks.length).toBeGreaterThanOrEqual(2)
+    for (const call of hooks) {
+      expect(call.argv).toEqual(['record-cwd'])
+      expect(JSON.parse(call.stdin).cwd).toBe(root)
+      expect(call.env).toMatchObject(INERT_ENV)
+    }
   })
 
   it('nests a resumed subagent’s reply under the current SendMessage call', async () => {

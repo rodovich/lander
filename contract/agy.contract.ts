@@ -1,13 +1,15 @@
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { runAssist } from '../daemon/assist'
 import { agyLogRefusals, agyProjectFile, agyProjectId, makeFlow, onGrant } from '../daemon/flows/agy'
 import { blockedRequests, type BlockedItem } from '../src/permissions'
 import {
+  INERT_ENV,
   TASK_PROMPT,
   cliVersion,
   driveLive,
+  landerStub,
   replyText,
   runJsonl,
   scratchDir,
@@ -23,7 +25,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
   })
 
   let origPath: string | undefined
-  let stubDir: string | undefined
+  const lander = landerStub({ output: 'lander-contract-ok\n' })
   const roots: string[] = []
 
   const testRoot = (): string => {
@@ -34,11 +36,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
 
   beforeAll(() => {
     origPath = process.env.PATH
-    stubDir = scratchDir({ git: false })
-    const bin = path.join(stubDir, 'lander')
-    writeFileSync(bin, '#!/bin/sh\necho lander-contract-ok\n')
-    chmodSync(bin, 0o755)
-    process.env.PATH = `${stubDir}${path.delimiter}${origPath ?? ''}`
+    process.env.PATH = `${path.dirname(lander.bin)}${path.delimiter}${origPath ?? ''}`
   })
 
   afterEach(() => {
@@ -50,7 +48,6 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
 
   afterAll(() => {
     process.env.PATH = origPath
-    if (stubDir) rmSync(stubDir, { recursive: true, force: true })
   })
 
   it('exposes per-response context sizes around a completed manual checkpoint', () => {
@@ -120,6 +117,11 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
       rule: 'command(lander help)',
     })
     expect(landerCall?.output).toContain('lander-contract-ok')
+    // The agent's commands carry the task env, which an in-task lander needs.
+    expect(lander.calls()).toContainEqual(expect.objectContaining({
+      argv: ['help'],
+      env: expect.objectContaining(INERT_ENV),
+    }))
   })
 
   it('fails a command that exits non-zero, with its exit code and output', async () => {

@@ -10,7 +10,7 @@
 // path exercises yet.
 
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createCtxRuntime, type Ctx, type TurnResult } from '../daemon/flows/ctx'
@@ -41,21 +41,55 @@ export function scratchDir({ git }: { git: boolean }): string {
   return dir
 }
 
-// A `lander` stand-in for the Claude flow's hooks and allow rule. The real
-// binary would post the probe's cwd to a server; this one exits 0.
-export function landerStub(): string {
-  const dir = path.join(scratchDir({ git: false }), 'bin')
+export type StubCall = {
+  argv: string[]
+  stdin: string
+  cwd: string
+  env: Record<string, string>
+}
+
+// A `lander` stand-in for the hooks and commands a flow points at lander. The
+// stub does none of the real binary's work; it prints `output`, exits 0, and logs
+// each call so a test can assert the agent CLI invoked it as lander expects.
+// It reads stdin, to its end, only for the record-cwd hook: a command an agent
+// runs may inherit a stdin that never closes.
+export function landerStub({ output = '' }: { output?: string } = {}): {
+  bin: string
+  calls(): StubCall[]
+} {
+  const root = scratchDir({ git: false })
+  const log = path.join(root, 'calls.jsonl')
+  const dir = path.join(root, 'bin')
   mkdirSync(dir)
   const bin = path.join(dir, 'lander')
-  writeFileSync(bin, '#!/bin/sh\nexit 0\n')
+  writeFileSync(bin, `#!${process.execPath}
+const fs = require('node:fs')
+const record = (stdin) => {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('LANDER_')))
+  const call = { argv: process.argv.slice(2), stdin, cwd: process.cwd(), env }
+  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(call) + '\\n')
+  process.stdout.write(${JSON.stringify(output)}, () => process.exit(0))
+}
+if (process.argv[2] === 'record-cwd') {
+  const chunks = []
+  process.stdin.on('data', (c) => chunks.push(c))
+  process.stdin.on('end', () => record(Buffer.concat(chunks).toString()))
+} else record('')
+`)
   chmodSync(bin, 0o755)
-  return bin
+  return {
+    bin,
+    calls: () =>
+      existsSync(log)
+        ? readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as StubCall)
+        : [],
+  }
 }
 
 // The run env a daemon would hand the flow, pointed at nothing: a flow that
 // tried to orchestrate over the task API would fail fast rather than reach a
 // live server.
-const INERT_ENV = {
+export const INERT_ENV = {
   LANDER_API: 'http://127.0.0.1:9',
   LANDER_TOKEN: 'contract',
   LANDER_TASK: 'contract-task',
