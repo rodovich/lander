@@ -77,8 +77,6 @@ export const TaskRow = forwardRef<
   HTMLLIElement,
   {
     task: TaskWithProject
-    // One line: status, title, time, and kebab, with the full time and status
-    // in the tooltip.
     compact: boolean
     selected: boolean
     // Lander is running an app started from this task's header.
@@ -131,6 +129,9 @@ export const TaskRow = forwardRef<
   const menu = (
     <TaskActionsMenu actions={availableTaskActions(task)} onAction={onAction} />
   )
+  const spinner = task.status === 'riding' && (
+    <span className="riding-spinner" aria-label="Riding" />
+  )
   return (
     <li
       ref={ref}
@@ -165,13 +166,11 @@ export const TaskRow = forwardRef<
     >
       {compact ? (
         <>
-          {task.status === 'riding' ? (
-            <span className="riding-spinner" aria-label="Riding" />
-          ) : (
-            <span className={'status-dot ' + task.status} aria-label={task.status} />
-          )}
           {title}
-          <span className="task-time">{formatTaskTimeShort(activityAt, todayStart)}</span>
+          <span className="task-time">
+            {formatTaskTimeShort(activityAt, todayStart)}
+            {spinner}
+          </span>
           {menu}
         </>
       ) : (
@@ -208,9 +207,7 @@ export const TaskRow = forwardRef<
               {task.scheduledMessages?.some((m) => m.repeat) && <RepeatIcon />}
               {task.watch && <WatchLabel watch={task.watch} />}
               {appRunning && <AppIcon />}
-              {task.status === 'riding' && (
-                <span className="riding-spinner" aria-label="Riding" />
-              )}
+              {spinner}
               <SubtasksChip subtasks={subtasks} todayStart={todayStart} onOpen={onOpenTask} />
               {parent && <span className="task-parent">in {parent.title}</span>}
             </div>

@@ -491,36 +491,21 @@ body.embed-preview-page {
   background: var(--muted);
 }
 
-/* A Starred-section row: one line, centered on the kebab, with a status dot
-   (or the riding spinner) where a full row has its unread dot. */
+/* A Starred-section row: one line, centered on the kebab. */
 .task-item.compact {
   align-items: center;
-  padding-top: 4px;
-  padding-bottom: 4px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.task-item.compact .task-title {
+  font-size: 13px;
 }
 
 .task-item.compact .task-time {
   flex-shrink: 0;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-}
-
-.status-dot {
-  flex-shrink: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px var(--muted);
-}
-
-.status-dot.wedged {
-  background: var(--wedged);
-  box-shadow: none;
-}
-
-.status-dot.landed {
-  background: var(--landed);
-  box-shadow: none;
 }
 
 .task-item.wedged .unseen-dot {
