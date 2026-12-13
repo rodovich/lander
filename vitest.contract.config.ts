@@ -11,6 +11,7 @@ export default defineConfig({
     environment: 'node',
     include: ['contract/**/*.contract.ts'],
     setupFiles: ['contract/setup.ts'],
+    globalSetup: ['contract/global-setup.ts'],
     fileParallelism: false,
     maxConcurrency: 1,
     testTimeout: 180_000,

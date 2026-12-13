@@ -9,7 +9,7 @@
 // not a hand-copied flag list. runJsonl covers the CLI facts that no lander code
 // path exercises yet.
 
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,6 +18,7 @@ import { applyEvents } from '../daemon/flows/testTask'
 import type { HostEvent } from '../daemon/host-protocol'
 import type { StartRunMessage } from '../server/protocol'
 import type { Ride } from '../server/tasks'
+import { recordingSpawn, saveChildOutput, saveOutput } from './output'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 
@@ -105,7 +106,7 @@ export async function driveLive(
   const events: HostEvent[] = []
   const runtime = createCtxRuntime(
     { start, root: opts.root, cwd: opts.root },
-    { emit: (e) => events.push(e), spawn, onStderr: () => {} },
+    { emit: (e) => events.push(e), spawn: recordingSpawn, onStderr: () => {} },
   )
   await runtime.runTurn({
     onTurn: (ctx) => flow.onTurn({ ...ctx, view: async () => ({ status: 'riding' }) }),
@@ -114,6 +115,7 @@ export async function driveLive(
     | Extract<HostEvent, { kind: 'done' }>
     | undefined
   const task = applyEvents(start, events) as LiveTurn['task']
+  saveOutput('task.json', task)
   return {
     task,
     ride: task.rides!.at(-1)!,
@@ -146,6 +148,7 @@ export function runJsonl(cmd: string, args: string[], opts: { cwd: string; input
     maxBuffer: 64 * 1024 * 1024,
     timeout: 170_000,
   })
+  saveChildOutput(cmd, args, { stdout: r.stdout ?? '', stderr: r.stderr ?? '', stdin: opts.input })
   const lines: Record<string, any>[] = []
   for (const line of (r.stdout ?? '').split('\n')) {
     try {

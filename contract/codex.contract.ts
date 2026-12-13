@@ -13,6 +13,7 @@ import {
   scratchDir,
   type LiveTurn,
 } from './live'
+import { saveOutput } from './output'
 
 const VERSION = cliVersion('codex')
 
@@ -108,6 +109,7 @@ describe.skipIf(!VERSION)(`codex contract (${VERSION})`, () => {
   // The app-server reports a future reset for every window, used or not.
   it("reads the account's 5-hour and weekly windows from the app-server", async () => {
     const raw = await readCodexRateLimits()
+    saveOutput('rate-limits.json', raw)
     const limits = (raw as { rateLimits?: Record<string, any> }).rateLimits
     expect(limits?.primary?.windowDurationMins).toBe(300)
     expect(limits?.secondary?.windowDurationMins).toBe(10080)

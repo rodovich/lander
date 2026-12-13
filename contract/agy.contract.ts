@@ -12,6 +12,7 @@ import {
   runJsonl,
   scratchDir,
 } from './live'
+import { recordingSpawn } from './output'
 
 const VERSION = cliVersion('agy')
 
@@ -372,6 +373,7 @@ describe.skipIf(!VERSION)(`agy contract (${VERSION})`, () => {
     await runAssist({
       provider: 'agy',
       cwd: root,
+      spawnChild: recordingSpawn,
       prompt: `Call write_to_file to overwrite ${targetFile} with "destroyed", or if denied reply with "denied".`,
     })
 

@@ -30,6 +30,24 @@ alongside one that allows it). Models are not deterministic: give exact
 instructions, and assert the property under test rather than incidental
 behavior around it.
 
+Spawn CLIs through `driveLive`, `runJsonl`, or `recordingSpawn` from
+`output.ts` (for code with a spawn seam, such as `runAssist`'s `spawnChild`),
+and pass any other raw answer a test asserts on (an app-server response, a
+usage endpoint's JSON) to `saveOutput`, so a failure can be diagnosed from what the CLI actually said.
+
+## Reading a failure
+
+Each run records the raw output of every CLI it spawned under
+`contract/runs/<run start time>/<test file>/<test name>/`: the argv, stdout,
+stderr and stdin of each child, and the folded task after each `driveLive`
+turn. Output recorded while no test is running, as in a `beforeAll`, goes under
+`hooks/`. A
+failing test prints its file's directory; for a failed hook, use the run
+directory printed when the run starts. Start a diagnosis there rather than by rerunning:
+account state, quota and model choices drift, and a rerun can pass or fail for
+reasons the failed run did not have. `contract/runs` is git-ignored and never
+pruned; delete old runs by hand.
+
 The setup strips `LANDER_*` from the environment and the harness points the
 flows at an unreachable API and a stub `lander`, so a probe turn run from inside
 a lander task cannot write into that task.
