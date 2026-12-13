@@ -184,6 +184,7 @@ export function App() {
   )
   const { selected, current, selectTask } = useTaskRouting({
     initialRef: initialTaskRef.current,
+    project,
     tasks,
     orderedTasks,
     taskLinks,

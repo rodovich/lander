@@ -1,25 +1,30 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
+import { useSessionState } from './hooks'
 import { taskHref, taskKey, taskKeyOf, taskRefFromPath, type TaskRef } from './taskRef'
 import type { TaskLink, TaskView, TaskWithProject } from './types'
 
 export function nextSelectedTaskKey({
   selectedTaskKey,
   pendingRouteKey,
+  rememberedKey,
   loading,
   tasks,
   orderedTasks,
 }: {
   selectedTaskKey: string | null
   pendingRouteKey: string | null
+  // The task last open in the shown project, if this tab has opened one there.
+  rememberedKey: string | null
   loading: boolean
   tasks: readonly TaskRef[]
   orderedTasks: readonly TaskRef[]
 }): string | null {
   if (loading || pendingRouteKey) return selectedTaskKey
-  if (selectedTaskKey && tasks.some((t) => taskKeyOf(t) === selectedTaskKey)) {
-    return selectedTaskKey
-  }
+  const isLoaded = (key: string | null) =>
+    key !== null && tasks.some((t) => taskKeyOf(t) === key)
+  if (isLoaded(selectedTaskKey)) return selectedTaskKey
+  if (isLoaded(rememberedKey)) return rememberedKey
   return orderedTasks[0] ? taskKeyOf(orderedTasks[0]) : null
 }
 
@@ -31,6 +36,7 @@ export function nextSelectedTaskKey({
 // task index can say where that task lives.
 export function useTaskRouting({
   initialRef,
+  project,
   tasks,
   orderedTasks,
   taskLinks,
@@ -42,8 +48,11 @@ export function useTaskRouting({
 }: {
   // The task the page was opened on, if its URL named one.
   initialRef: TaskRef | null
-  // The loaded tasks, and the order the list shows them in — the fallback
-  // selection is the first of these.
+  // The project the list shows. Switching back to one reopens the task last
+  // open there.
+  project: string
+  // The loaded tasks, and the order the list shows them in — when there is no
+  // remembered task to fall back to, the selection falls back to the first.
   tasks: TaskWithProject[]
   orderedTasks: TaskWithProject[]
   // The compact index of every task in every project, which resolves a route
@@ -61,6 +70,11 @@ export function useTaskRouting({
   const initialKey = initialRef ? taskKey(initialRef.projectSlug, initialRef.id) : null
   const [selectedTaskKey, setSelectedTaskKey] = useState<string | null>(initialKey)
   const [pendingRouteKey, setPendingRouteKey] = useState<string | null>(initialKey)
+  // Values are task keys, session-scoped like the open project itself.
+  const [lastTaskByProject, setLastTaskByProject] = useSessionState<
+    Record<string, string>
+  >('lander:lastTaskByProject', {})
+  const rememberedKey = lastTaskByProject[project] ?? null
 
   const taskLinkByKey = useMemo(
     () => new Map(taskLinks.map((link) => [taskKey(link.projectSlug, link.id), link])),
@@ -70,6 +84,7 @@ export function useTaskRouting({
   const selected = nextSelectedTaskKey({
     selectedTaskKey,
     pendingRouteKey,
+    rememberedKey,
     loading,
     tasks,
     orderedTasks,
@@ -79,6 +94,16 @@ export function useTaskRouting({
   useEffect(() => {
     if (selected !== selectedTaskKey) setSelectedTaskKey(selected)
   }, [selected, selectedTaskKey])
+
+  useEffect(() => {
+    if (!current) return
+    const key = taskKeyOf(current)
+    setLastTaskByProject((prev) =>
+      prev[current.projectSlug] === key
+        ? prev
+        : { ...prev, [current.projectSlug]: key },
+    )
+  }, [current, setLastTaskByProject])
 
   // Stable, so the memoized panes receiving it don't re-render on unrelated
   // App state.

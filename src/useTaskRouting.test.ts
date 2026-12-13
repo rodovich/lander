@@ -16,6 +16,7 @@ describe('nextSelectedTaskKey', () => {
     const selected = nextSelectedTaskKey({
       selectedTaskKey: priorKey,
       pendingRouteKey: null,
+      rememberedKey: null,
       loading: false,
       tasks: [a, b],
       orderedTasks: [a, b],
@@ -25,11 +26,43 @@ describe('nextSelectedTaskKey', () => {
     const afterReorder = nextSelectedTaskKey({
       selectedTaskKey: selected,
       pendingRouteKey: null,
+      rememberedKey: null,
       loading: false,
       tasks: [a, b],
       orderedTasks: [b, a],
     })
     expect(afterReorder).toBe(keyA)
+  })
+
+  it('reopens the task last open in a project when switching back to it', () => {
+    const a = task('a')
+    const b = task('b')
+
+    expect(
+      nextSelectedTaskKey({
+        selectedTaskKey: taskKeyOf(task('old', 'other')),
+        pendingRouteKey: null,
+        rememberedKey: taskKeyOf(b),
+        loading: false,
+        tasks: [a, b],
+        orderedTasks: [a, b],
+      }),
+    ).toBe(taskKeyOf(b))
+  })
+
+  it('falls back to the first task when the remembered one is gone', () => {
+    const a = task('a')
+
+    expect(
+      nextSelectedTaskKey({
+        selectedTaskKey: taskKeyOf(task('old', 'other')),
+        pendingRouteKey: null,
+        rememberedKey: taskKeyOf(task('landed')),
+        loading: false,
+        tasks: [a],
+        orderedTasks: [a],
+      }),
+    ).toBe(taskKeyOf(a))
   })
 
   it('leaves selection unchanged while loading or while a route is pending', () => {
@@ -40,6 +73,7 @@ describe('nextSelectedTaskKey', () => {
       nextSelectedTaskKey({
         selectedTaskKey: keyTarget,
         pendingRouteKey: null,
+        rememberedKey: null,
         loading: true,
         tasks: [],
         orderedTasks: [],
@@ -50,6 +84,7 @@ describe('nextSelectedTaskKey', () => {
       nextSelectedTaskKey({
         selectedTaskKey: keyTarget,
         pendingRouteKey: keyTarget,
+        rememberedKey: null,
         loading: false,
         tasks: [a],
         orderedTasks: [a],
@@ -62,6 +97,7 @@ describe('nextSelectedTaskKey', () => {
       nextSelectedTaskKey({
         selectedTaskKey: taskKeyOf(task('old', 'other')),
         pendingRouteKey: null,
+        rememberedKey: null,
         loading: false,
         tasks: [],
         orderedTasks: [],
