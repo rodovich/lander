@@ -6,12 +6,12 @@
 // The store is append-only: every id is referenced from conversation history, and
 // a message's record of the bytes it carried must not change under it.
 
-import { createWriteStream } from 'node:fs'
-import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { ReadableStream as NodeReadableStream } from 'node:stream/web'
 
 // The public shape shared by the message record, the daemon manifest, and
 // `lander attachment ls`. Just enough to identify and size a file — never the bytes.
@@ -119,16 +119,18 @@ export async function readAttachmentMeta(
   }
 }
 
-// Serves the GET download endpoint.
-export async function openAttachment(
+// Serves the GET download endpoint. The file opens on the first read, so a
+// response that is dropped unread (a HEAD request, or a client gone before the
+// body starts) holds no descriptor.
+export function openAttachment(
   attachmentsDir: string,
   id: string,
-): Promise<Readable | null> {
+): ReadableStream<Uint8Array> | null {
   if (!isAttachmentId(id)) return null
-  try {
-    return (await open(blobFile(attachmentsDir, id))).createReadStream()
-  } catch {
-    return null
+  const file = blobFile(attachmentsDir, id)
+  async function* read() {
+    yield* createReadStream(file)
   }
+  return NodeReadableStream.from(read()) as ReadableStream<Uint8Array>
 }
 

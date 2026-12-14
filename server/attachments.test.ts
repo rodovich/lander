@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   saveAttachment,
   readAttachmentMeta,
@@ -20,6 +20,10 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
+
+async function fdsOpenedSince(before: string[]): Promise<string[]> {
+  return (await readdir('/dev/fd')).filter((fd) => !before.includes(fd))
+}
 
 describe('saveAttachment', () => {
   it('persists a blob + metadata sidecar and returns the ref', async () => {
@@ -76,19 +80,43 @@ describe('readAttachmentMeta / openAttachment', () => {
       body: [bytes],
     })
     expect(await readAttachmentMeta(dir, meta.id)).toEqual(meta)
-    const stream = (await openAttachment(dir, meta.id))!
-    expect(new Uint8Array(Buffer.concat(await stream.toArray()))).toEqual(bytes)
+    const stream = openAttachment(dir, meta.id)!
+    expect(new Uint8Array(await new Response(stream).arrayBuffer())).toEqual(bytes)
   })
 
-  it('returns null for an unknown id', async () => {
+  it('opens no file for a download nobody reads', async () => {
+    const meta = await saveAttachment(dir, {
+      name: 'x.bin',
+      mime: 'application/octet-stream',
+      body: [new Uint8Array([1])],
+    })
+    const before = await readdir('/dev/fd')
+    const stream = openAttachment(dir, meta.id)
+    expect(stream).not.toBeNull()
+    expect(await fdsOpenedSince(before)).toEqual([])
+  })
+
+  it('closes the file when a download is cancelled partway', async () => {
+    const meta = await saveAttachment(dir, {
+      name: 'x.bin',
+      mime: 'application/octet-stream',
+      body: [new Uint8Array(1024 * 1024)],
+    })
+    const before = await readdir('/dev/fd')
+    const reader = openAttachment(dir, meta.id)!.getReader()
+    expect((await reader.read()).done).toBe(false)
+    await reader.cancel()
+    await vi.waitFor(async () => expect(await fdsOpenedSince(before)).toEqual([]))
+  })
+
+  it('returns null metadata for an unknown id', async () => {
     expect(await readAttachmentMeta(dir, 'does-not-exist')).toBeNull()
-    expect(await openAttachment(dir, 'does-not-exist')).toBeNull()
   })
 
   it('returns null for a path-unsafe id rather than reading outside the dir', async () => {
     expect(isAttachmentId('../secret')).toBe(false)
     expect(await readAttachmentMeta(dir, '../secret')).toBeNull()
-    expect(await openAttachment(dir, '../secret')).toBeNull()
+    expect(openAttachment(dir, '../secret')).toBeNull()
   })
 })
 

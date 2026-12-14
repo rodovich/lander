@@ -1,7 +1,6 @@
 import { Hono, type Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { serve } from '@hono/node-server'
-import { Readable } from 'node:stream'
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
   readdir,
@@ -2490,9 +2489,9 @@ app.get('/api/:project/attachments/:id', async (c) => {
   const id = c.req.param('id')
   if (!isAttachmentId(id)) return c.json({ error: 'invalid attachment id' }, 400)
   const meta = await readAttachmentMeta(project.attachmentsDir, id)
-  const bytes = meta && (await openAttachment(project.attachmentsDir, id))
+  const bytes = meta && openAttachment(project.attachmentsDir, id)
   if (!meta || !bytes) return c.json({ error: 'attachment not found' }, 404)
-  return c.body(Readable.toWeb(bytes) as ReadableStream, 200, {
+  return c.body(bytes, 200, {
     'content-type': meta.mime,
     'content-length': String(meta.size),
   })
