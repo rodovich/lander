@@ -82,7 +82,7 @@ export type ApplyDone = Pick<DoneMessage, 'exitCode'> &
   Partial<
     Pick<
       DoneMessage,
-      'interrupted' | 'stderr' | 'cause' | 'idleMs' | 'durationMs' | 'usageFullUntil'
+      'interrupted' | 'stderr' | 'error' | 'cause' | 'idleMs' | 'durationMs' | 'usageFullUntil'
     >
   >
 
@@ -349,6 +349,8 @@ export function applyDone(
     ? (task.items ?? []).filter((it) => it.rideId === rideId)
     : []
   const streamedText = hasStreamedText(rideItems)
+  const message = done.error?.trim()
+  const stderr = done.stderr?.trim()
   // A non-zero exit with no reply is an error to surface; a deliberate interrupt
   // (the task was wedged mid-run) is not — note the stop only if nothing streamed.
   if (rideId && !streamedText) {
@@ -357,8 +359,9 @@ export function applyDone(
       pushFlowItem(
         task,
         rideId,
-        `error running assistant: exited ${done.exitCode}` +
-          (done.stderr?.trim() ? `\n${done.stderr.trim()}` : ''),
+        [`error running assistant: exited ${done.exitCode}`, message, stderr]
+          .filter(Boolean)
+          .join('\n'),
         at,
       )
   }
@@ -370,9 +373,7 @@ export function applyDone(
   // a still-riding task: a self-wedge/land the agent set stands, and so does a
   // relaunch that sealed this run: it already queued the fresh session's first
   // turn, which a retry would only duplicate or follow with a "try again" the
-  // session can't place. Name the failure when we can — the daemon's
-  // synthesized-done cause, or the first stderr line of a natural non-zero exit;
-  // a usage-limit wedge keeps its reset-time wording.
+  // session can't place.
   if (
     done.exitCode !== 0 &&
     !done.interrupted &&
@@ -404,16 +405,16 @@ export function applyDone(
     : done.exitCode !== 0
       ? 'error'
       : 'done'
-  // Stash the failure's diagnostics on the ride before it closes: exit code, the
-  // daemon's cause, and the stderr tail. The retry ask is answered and gone once
-  // the user retries — this is the record that outlives it.
+  // Stash the failure's diagnostics on the ride before it closes. The retry ask
+  // is answered and gone once the user retries — this is the record that
+  // outlives it.
   if (outcome === 'error' && ride) {
-    const stderrTail = done.stderr?.trim().slice(-2000)
     ride.error = {
       exitCode: done.exitCode,
       ...(done.cause ? { cause: done.cause } : {}),
       ...(done.idleMs ? { idleMs: done.idleMs } : {}),
-      ...(stderrTail ? { stderr: stderrTail } : {}),
+      ...(message ? { message } : {}),
+      ...(stderr ? { stderr: stderr.slice(-2000) } : {}),
     }
   }
   // Record the `ride-ended` fire from the ride captured BEFORE the close, so a
@@ -452,11 +453,9 @@ export function applyDone(
   clearRunPointers(task)
 }
 
-// The one-line cause for a failed run's retry ask. A daemon-synthesized done
-// names why the daemon ended the run (the idle watchdog with its window, a
-// daemon shutdown, a host crash); a natural non-zero exit surfaces its first
-// stderr line. Undefined when there's nothing to say — createRetryAsk then
-// falls back to its generic "The assistant run failed."
+// The one-line cause for a failed run's retry ask, or undefined for
+// createRetryAsk's generic wording. Never taken from stderr: its first line is
+// as often a CLI banner or warning as the failure.
 function failurePrompt(done: ApplyDone): string | undefined {
   if (done.cause === 'idle-timeout') {
     const mins = done.idleMs ? Math.round(done.idleMs / 60_000) : 0
@@ -468,7 +467,7 @@ function failurePrompt(done: ApplyDone): string | undefined {
     return 'The daemon shut down and stopped the run.'
   if (done.cause === 'host-crash')
     return 'The assistant process died without reporting a result.'
-  const first = done.stderr
+  const first = done.error
     ?.split('\n')
     .map((line) => line.trim())
     .find(Boolean)

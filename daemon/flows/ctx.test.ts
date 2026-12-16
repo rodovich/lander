@@ -455,7 +455,7 @@ describe('ctx runtime — the done contract', () => {
     expect(h.events.at(-1)).toMatchObject({
       kind: 'done',
       exitCode: 1,
-      stderr: 'flow blew up',
+      error: 'flow blew up',
     })
   })
 

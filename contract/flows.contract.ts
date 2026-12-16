@@ -8,7 +8,7 @@ import { runAssist, type AssistProvider } from '../daemon/assist'
 import { materializeAttachments } from '../daemon/attachments'
 import { FLOW_MODULES } from '../daemon/flows'
 import type { UsageBody } from '../server/usage'
-import { FLOW_CONTRACTS } from './flows'
+import { BAD_MODEL, FLOW_CONTRACTS } from './flows'
 import {
   TASK_PROMPT,
   describeCli,
@@ -104,14 +104,17 @@ for (const name of Object.keys(FLOW_MODULES)) {
       expect(turn.result).toMatchObject({ exitCode: 1, cause: 'session-lost' })
     })
 
-    // The flow detects a failed turn by exit code alone.
-    it.skipIf(!contract.badModel)('fails a turn on a model that does not exist', async () => {
+    // The retry ask quotes the CLI's own error, so CLI noise on stderr (banners,
+    // warnings) can't stand in for the cause.
+    it.skipIf(!contract.badModel)('fails a turn on a model that does not exist, naming the model', async () => {
       const turn = await driveLive(build({ ...contract.buildEnv, ...contract.badModel?.buildEnv }), {
         root: root(),
         prompt: 'Reply with exactly: ok.',
         env: contract.badModel?.runEnv,
       })
       expect(turn.result.exitCode).not.toBe(0)
+      const items = (turn.task.items ?? []) as { kind: string; prompt?: string }[]
+      expect(items.find((i) => i.kind === 'ask')?.prompt).toContain(BAD_MODEL)
     })
 
     it('runs a turn in a project that is not a git repo', async () => {

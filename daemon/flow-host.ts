@@ -41,7 +41,7 @@ export function runHost(input: HostInput, deps: RunHostDeps): HostHandle {
     deps.emit({
       kind: 'done',
       exitCode: 1,
-      stderr: `unsupported flow: ${name || '(none)'}`,
+      error: `unsupported flow: ${name || '(none)'}`,
     })
     return { kill: () => {}, terminate: async () => {} }
   }
@@ -80,7 +80,7 @@ if (isEntry(import.meta.url)) {
     emitLine({
       kind: 'done',
       exitCode: 1,
-      stderr: `flow-host: ${e instanceof Error ? e.message : String(e)}`,
+      error: `flow-host: ${e instanceof Error ? e.message : String(e)}`,
     })
     process.exit(1)
   })

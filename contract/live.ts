@@ -198,6 +198,7 @@ export async function driveLive(
     result: {
       exitCode: done?.exitCode ?? null,
       stderr: done?.stderr ?? '',
+      ...(done?.error ? { error: done.error } : {}),
       ...(done?.cause ? { cause: done.cause } : {}),
     } as TurnResult,
   }

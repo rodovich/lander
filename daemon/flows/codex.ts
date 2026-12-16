@@ -49,10 +49,6 @@ export const meta: FlowMeta = {
 
 const CODEX_SHELL_ENV_INCLUDE_ONLY = ['PATH', 'LANDER_*'] as const
 
-// A fresh `codex exec` (not `exec resume`) prints this to stderr when its stdin
-// isn't a terminal, and the daemon gives it /dev/null. Left in, it is the first
-// stderr line of a failed first turn, which the retry ask quotes as the cause.
-const STDIN_BANNER = 'Reading additional input from stdin...'
 const SETTINGS_LOOKUP_TIMEOUT_MS = 10_000
 
 export type CodexFlowDeps = {
@@ -160,8 +156,7 @@ export function makeFlow({
       }
 
       const collectStderr = (async () => {
-        for await (const l of child.stderr)
-          if (l.trim() !== STDIN_BANNER) stderrText += `${l}\n`
+        for await (const l of child.stderr) stderrText += `${l}\n`
       })()
 
       for await (const line of child.lines()) {
@@ -266,9 +261,8 @@ export function makeFlow({
       return {
         // A clean exit that nonetheless folded a terminal error reports failed.
         exitCode: exitCode === 0 && terminalError ? 1 : exitCode,
-        stderr: [stderrText.trim(), terminalError?.trim()]
-          .filter(Boolean)
-          .join('\n'),
+        stderr: stderrText.trim(),
+        ...(terminalError?.trim() ? { error: terminalError.trim() } : {}),
         // `exec resume` of a thread whose rollout is gone exits 1 having
         // streamed nothing.
         ...(sessionId && exitCode !== 0 && stderrText.includes('no rollout found for thread id')

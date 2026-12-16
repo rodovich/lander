@@ -43,7 +43,12 @@ export function applyEvents(
       case 'done':
         applyDone(
           task as unknown as ApplyTask,
-          { exitCode: event.exitCode, interrupted: false, stderr: event.stderr },
+          {
+            exitCode: event.exitCode,
+            interrupted: false,
+            stderr: event.stderr,
+            ...(event.error ? { error: event.error } : {}),
+          },
           {
             at: FIXED_NOW,
             askId: 'ask-1',

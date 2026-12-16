@@ -395,7 +395,7 @@ export const CLAUDE_GOLDENS: Golden[] = [
     exitCode: 0,
   },
   {
-    name: 'an API failure leads the done stderr with its synthetic message',
+    name: 'an API failure reports its synthetic message as the done error',
     chunks: [
       [init()],
       [

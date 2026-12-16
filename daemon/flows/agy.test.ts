@@ -1091,7 +1091,7 @@ it('ignores a stale result.error when a turn completes or reprompts past an earl
     toolStep(11, 'run_command', { CommandLine: 'git status' }, { state: 'ACTIVE' }),
     errorResult('Starting tool.'),
   ]]), flow())
-  expect(midTurnFailure.result).toEqual({ exitCode: 1, stderr: staleError })
+  expect(midTurnFailure.result).toEqual({ exitCode: 1, stderr: '', error: staleError })
 
   for (const suffix of ['44', '184-2010']) {
     const refusedWithStaleError = refusedTurn(suffix)

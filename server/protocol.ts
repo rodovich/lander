@@ -631,7 +631,10 @@ export type DoneMessage = {
   runId: string
   exitCode: number
   interrupted: boolean
-  stderr: string
+  stderr?: string
+  // Why the run failed, when its flow or the daemon knows. Kept apart from
+  // stderr, which carries whatever the agent CLI printed, warnings included.
+  error?: string
   cause?: DoneCause
   // For cause 'idle-timeout': the idle window that expired, so the retry ask
   // can name the actual duration.

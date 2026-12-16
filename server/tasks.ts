@@ -130,12 +130,15 @@ export type Ride = {
   committed?: true
   // Permission refusals the harness reported without identifying the call.
   unknownBlocked?: number
-  // Present only on an 'error' outcome: the exit code, the daemon's cause when
-  // it synthesized the done itself (idle-timeout / daemon-shutdown / host-crash,
-  // plus the expired window for an idle kill), and the tail of the run's stderr.
-  // The durable diagnostic record — applyDone previously dropped stderr entirely
-  // once anything had streamed, leaving an error ride with no evidence of why.
-  error?: { exitCode?: number; cause?: string; idleMs?: number; stderr?: string }
+  // Present only on an 'error' outcome: the durable record of why the ride
+  // failed, kept even when the run streamed output before failing.
+  error?: {
+    exitCode?: number
+    cause?: string
+    idleMs?: number
+    message?: string
+    stderr?: string
+  }
 }
 
 // ── The task-hook trigger funnel ────────────────────────────────────────────

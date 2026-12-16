@@ -42,10 +42,12 @@ function threadTotalAccounting(first: LiveTurn, second: LiveTurn): void {
     expect(a[k] + b[k]).toBe(total[k])
 }
 
+export const BAD_MODEL = 'definitely-not-a-model'
+
 export const FLOW_CONTRACTS: Record<string, FlowContract> = {
   claude: {
     noTools: 'Use no tools.',
-    badModel: { runEnv: { ANTHROPIC_MODEL: 'definitely-not-a-model' } },
+    badModel: { runEnv: { ANTHROPIC_MODEL: BAD_MODEL } },
     // Since CLI 2.1.278, total_cost_usd and modelUsage are the session's running
     // totals across --resume, while result.usage is the turn's own; the flow
     // charges each turn the difference (flow/claude-stream.ts sessionCost).
@@ -79,7 +81,7 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
     buildEnv: { LANDER_CODEX_CONFIG: 'model_reasoning_effort="low"' },
     noTools: 'Run no commands.',
     effort: 'low',
-    badModel: { buildEnv: { LANDER_CODEX_CONFIG: 'model="definitely-not-a-model"' } },
+    badModel: { buildEnv: { LANDER_CODEX_CONFIG: `model="${BAD_MODEL}"` } },
     accounting: threadTotalAccounting,
     readUsage: readCodexRateLimits,
     usageBody: codexUsageBody,

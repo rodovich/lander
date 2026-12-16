@@ -588,7 +588,7 @@ function startRun(msg: StartRunMessage): void {
       runId: msg.runId,
       exitCode: 1,
       interrupted: false,
-      stderr: `daemon ${exiting ? 'stopping' : 'draining'}; run not started`,
+      error: `daemon ${exiting ? 'stopping' : 'draining'}; run not started`,
     })
     return
   }

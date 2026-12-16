@@ -38,8 +38,8 @@ export type HostEvent =
   // terminalError. Interrupt and idle-kill dones are synthesized by the supervisor,
   // not emitted here (this executor's `done` is dropped by the settle-once gate
   // when the supervisor already settled). exitCode already accounts for
-  // terminalError; stderr is the agent's stderr joined with any terminalError.
-  | { kind: 'done'; exitCode: number; stderr: string; cause?: FlowDoneCause }
+  // terminalError. See TurnResult for `error` and `stderr`.
+  | { kind: 'done'; exitCode: number; stderr?: string; error?: string; cause?: FlowDoneCause }
   // A flow's durable-state write (ctx.state.set/delete/push/patch), batched. The
   // supervisor buffers these on the Run record and re-sends them on resume-from
   // alongside mintedSession/sentContext, then forwards each as a

@@ -488,23 +488,43 @@ describe('applyDone', () => {
     }
   })
 
-  it('surfaces the first stderr line of a natural failure and keeps the tail on the ride', () => {
+  it('names a natural failure by its error rather than stderr, and keeps both on the ride', () => {
     const t = task()
-    // A tool ran, so the run had streamed output — the stderr must survive anyway.
+    // A tool ran, so the run had streamed output — the diagnostics must survive anyway.
     applyUpdate(t, update({ steps: [step({ kind: 'tool_use', tool: 'Bash', toolUseId: 'c1' })], cursor: 1 }))
     applyDone(
       t,
-      done({ exitCode: 1, stderr: '\nError: session is locked\n  at resume (cli.js:10)\n' }),
+      done({
+        exitCode: 1,
+        stderr: '\nReading additional input from stdin. Close stdin to start the turn.\nWARNING: approvals\n',
+        error: 'Your workspace is out of credits.',
+      }),
       { at: AT, askId: 'ask-x-0' },
     )
     const ask = t.items!.find((i) => i.kind === 'ask')!
     expect(ask.kind === 'ask' && ask.prompt).toBe(
-      'The assistant run failed: Error: session is locked',
+      'The assistant run failed: Your workspace is out of credits.',
     )
     expect(t.rides![0].error).toEqual({
       exitCode: 1,
-      stderr: 'Error: session is locked\n  at resume (cli.js:10)',
+      message: 'Your workspace is out of credits.',
+      stderr: 'Reading additional input from stdin. Close stdin to start the turn.\nWARNING: approvals',
     })
+  })
+
+  it('quotes no stderr line in the retry ask of a failure without an error', () => {
+    const t = task()
+    applyDone(t, done({ exitCode: 1, stderr: 'WARNING: approvals\nReconnecting... 2/5' }), {
+      at: AT,
+      askId: 'ask-x-0',
+    })
+    const ask = t.items!.find((i) => i.kind === 'ask')!
+    expect(ask.kind === 'ask' && ask.prompt).toBe('The assistant run failed.')
+    expect(t.items).toContainEqual(
+      expect.objectContaining({
+        text: 'error running assistant: exited 1\nWARNING: approvals\nReconnecting... 2/5',
+      }),
+    )
   })
 
   it('keeps the usage-limit wording when a reset time is present', () => {
@@ -524,7 +544,7 @@ describe('applyDone', () => {
       t,
       done({
         exitCode: 1,
-        stderr: 'Your workspace is out of credits.',
+        error: 'Your workspace is out of credits.',
         usageFullUntil: '2026-01-01T05:00:00.000Z',
       }),
       { at: AT, askId: 'ask-x-0' },

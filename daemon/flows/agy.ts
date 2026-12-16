@@ -459,7 +459,8 @@ export function makeFlow({
         }
         return {
           exitCode: run.exitCode === 0 && run.terminalError ? 1 : run.exitCode,
-          stderr: [run.stderr.trim(), run.terminalError].filter(Boolean).join('\n'),
+          stderr: run.stderr.trim(),
+          ...(run.terminalError ? { error: run.terminalError } : {}),
         }
       }
     },

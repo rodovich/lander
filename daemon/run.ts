@@ -52,7 +52,7 @@ export type RunManager = {
   // included; resolves once those hosts have closed.
   stopAll: () => Promise<void>
   // Settle a run as failed through the settle-once gate — see Run.fail.
-  failRun: (runId: string, stderr: string) => void
+  failRun: (runId: string, error: string) => void
   heldRunIds: () => string[]
   size: () => number
 }
@@ -65,7 +65,7 @@ type Run = {
   // while the daemon still held the run, so runsHeld() would never drop and
   // drain.check() would never fire — pinning a draining daemon to the 12h
   // supervisor backstop.
-  fail: (stderr: string) => void
+  fail: (error: string) => void
   // Stop the flow host (see stopHost); resolves once it has closed.
   stop: () => Promise<void>
   buffer: UpdateMessage[]
@@ -225,10 +225,10 @@ export function createRunManager({
   function done(
     runId: string,
     exitCode: number,
-    stderr: string,
+    error: string,
     interrupted = false,
   ): void {
-    send({ type: 'done', runId, exitCode, interrupted, stderr })
+    send({ type: 'done', runId, exitCode, interrupted, ...(error ? { error } : {}) })
   }
 
   function startRun(msg: StartRunMessage): void {
@@ -330,7 +330,7 @@ export function createRunManager({
         runId: msg.runId,
         exitCode: 1,
         interrupted: false,
-        stderr: 'daemon stopping; run not started',
+        error: 'daemon stopping; run not started',
         cause: 'daemon-shutdown',
       })
       return
@@ -427,7 +427,8 @@ export function createRunManager({
     // or the host's spawn error, or the host closing after a stop or a crash.
     const settle = (d: {
       exitCode: number
-      stderr: string
+      stderr?: string
+      error?: string
       interrupted: boolean
       cause?: DoneCause
       idleMs?: number
@@ -443,7 +444,8 @@ export function createRunManager({
         runId: msg.runId,
         exitCode: d.exitCode,
         interrupted: d.interrupted,
-        stderr: d.stderr,
+        ...(d.stderr !== undefined ? { stderr: d.stderr } : {}),
+        ...(d.error ? { error: d.error } : {}),
         // Measured here rather than at each settle site so every way a run ends
         // is timed the same way. Sent even when it is 0 (a host that produced nothing
         // still worked no time), so only a run that never reaches this gate at
@@ -572,6 +574,7 @@ export function createRunManager({
           settle({
             exitCode: event.exitCode,
             stderr: event.stderr,
+            ...(event.error ? { error: event.error } : {}),
             interrupted: false,
             ...(event.cause ? { cause: event.cause } : {}),
             reported: true,
@@ -588,8 +591,8 @@ export function createRunManager({
         return hostClosed
       },
       interrupt: () => stopHost('interrupt'),
-      fail: (stderr: string) => {
-        settle({ exitCode: 1, stderr, interrupted: false })
+      fail: (error: string) => {
+        settle({ exitCode: 1, error, interrupted: false })
         stopHost('fail')
       },
     }
@@ -622,7 +625,7 @@ export function createRunManager({
       // The host failed to spawn — synthesize a failed done.
       settle({
         exitCode: 1,
-        stderr: `error spawning flow host: ${e.message}`,
+        error: `error spawning flow host: ${e.message}`,
         interrupted: false,
       })
     })
@@ -703,12 +706,12 @@ export function createRunManager({
   // Settle a run as failed. If the run was never registered (the throw beat
   // runs.set), there is nothing holding it but a pending entry, so a plain done
   // is correct and cannot bypass a gate that doesn't exist yet.
-  function failRun(runId: string, stderr: string): void {
+  function failRun(runId: string, error: string): void {
     const rec = runs.get(runId)
-    if (rec) rec.fail(stderr)
+    if (rec) rec.fail(error)
     else {
       leavePending(runId)
-      done(runId, 1, stderr)
+      done(runId, 1, error)
     }
   }
 

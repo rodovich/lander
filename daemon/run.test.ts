@@ -532,7 +532,7 @@ describe('daemon run manager', () => {
         runId: 'run-1',
         exitCode: 1,
         interrupted: false,
-        stderr: 'error spawning flow host: spawn ENOENT',
+        error: 'error spawning flow host: spawn ENOENT',
         durationMs: 0,
       },
     ])
@@ -574,7 +574,7 @@ describe('daemon run manager', () => {
         runId: 'run-1',
         exitCode: 1,
         interrupted: false,
-        stderr: 'daemon has no record of this run (restarted?); run aborted',
+        error: 'daemon has no record of this run (restarted?); run aborted',
       },
     ])
   })
@@ -677,13 +677,19 @@ describe('daemon run manager', () => {
     const h = harness({ usageFullUntil })
     h.manager.startRun(makeStart({ flow: 'codex' }))
 
-    push(h.hosts[0], { kind: 'done', exitCode: 1, stderr: 'Your workspace is out of credits.' })
+    push(h.hosts[0], {
+      kind: 'done',
+      exitCode: 1,
+      stderr: 'WARNING: noise',
+      error: 'Your workspace is out of credits.',
+    })
     await vi.waitFor(() => expect(h.messages.map((m) => m.type)).toEqual(['done']))
 
     expect(usageFullUntil).toHaveBeenCalledWith('codex')
     expect(h.messages[0]).toMatchObject({
       exitCode: 1,
-      stderr: 'Your workspace is out of credits.',
+      stderr: 'WARNING: noise',
+      error: 'Your workspace is out of credits.',
       usageFullUntil: '2026-11-05T10:35:21.000Z',
     })
   })
@@ -781,7 +787,6 @@ describe('daemon run manager', () => {
         runId: 'run-1',
         exitCode: 0,
         interrupted: true,
-        stderr: '',
       }),
     )
     // The interrupt landed before any host spawned.
@@ -982,7 +987,7 @@ describe('daemon run manager', () => {
           expect.objectContaining({
             type: 'done',
             exitCode: 1,
-            stderr: 'failed to prepare the task’s worktree: not a git worktree',
+            error: 'failed to prepare the task’s worktree: not a git worktree',
           }),
         ),
       )
@@ -1112,7 +1117,7 @@ describe('daemon run manager', () => {
       expect(h.manager.size()).toBe(0)
       expect(h.onEmpty).toHaveBeenCalledTimes(1)
       expect(h.messages).toContainEqual(
-        expect.objectContaining({ type: 'done', exitCode: 1, stderr: 'daemon error: boom' }),
+        expect.objectContaining({ type: 'done', exitCode: 1, error: 'daemon error: boom' }),
       )
     })
 
@@ -1139,7 +1144,7 @@ describe('daemon run manager', () => {
       release()
       await vi.waitFor(() =>
         expect(h.messages).toContainEqual(
-          expect.objectContaining({ type: 'done', exitCode: 1, stderr: 'daemon error: no host' }),
+          expect.objectContaining({ type: 'done', exitCode: 1, error: 'daemon error: no host' }),
         ),
       )
       expect(h.manager.size()).toBe(0)

@@ -112,8 +112,14 @@ export type Ride = {
   // a result event shows no cost.
   durationMs?: number
   // Present only on an 'error' outcome: the failure's diagnostics (exit code,
-  // the daemon's cause for a synthesized done, the stderr tail).
-  error?: { exitCode?: number; cause?: string; idleMs?: number; stderr?: string }
+  // the daemon's cause for a synthesized done, the done's error, the stderr tail).
+  error?: {
+    exitCode?: number
+    cause?: string
+    idleMs?: number
+    message?: string
+    stderr?: string
+  }
   // Permission refusals the harness reported without identifying the call.
   unknownBlocked?: number
 }

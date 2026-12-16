@@ -432,13 +432,13 @@ GIT-SNAPSHOT-STUB
 }
 `;
 
-exports[`claude transcript regressions > an API failure leads the done stderr with its synthetic message 1`] = `
+exports[`claude transcript regressions > an API failure reports its synthetic message as the done error 1`] = `
 {
   "done": {
+    "error": "Failed to authenticate: OAuth session expired and could not be refreshed",
     "exitCode": 1,
     "kind": "done",
-    "stderr": "Failed to authenticate: OAuth session expired and could not be refreshed
-[claude-code:unrecognized_model] {}",
+    "stderr": "[claude-code:unrecognized_model] {}",
   },
   "launch": [
     {
@@ -571,8 +571,8 @@ GIT-SNAPSHOT-STUB
         "endedAt": "2026-01-01T00:00:00.000Z",
         "error": {
           "exitCode": 1,
-          "stderr": "Failed to authenticate: OAuth session expired and could not be refreshed
-[claude-code:unrecognized_model] {}",
+          "message": "Failed to authenticate: OAuth session expired and could not be refreshed",
+          "stderr": "[claude-code:unrecognized_model] {}",
         },
         "id": "ride-1",
         "model": "claude-opus-4-8",
@@ -4333,9 +4333,10 @@ b.ts",
 exports[`codex transcript regressions > error event folds into a failed done on a clean exit 1`] = `
 {
   "done": {
+    "error": "upstream blew up",
     "exitCode": 1,
     "kind": "done",
-    "stderr": "upstream blew up",
+    "stderr": "",
   },
   "launch": [
     {
@@ -4444,7 +4445,7 @@ upstream blew up",
         "endedAt": "2026-01-01T00:00:00.000Z",
         "error": {
           "exitCode": 1,
-          "stderr": "upstream blew up",
+          "message": "upstream blew up",
         },
         "id": "ride-1",
         "outcome": "error",
@@ -4967,9 +4968,10 @@ do the thing",
 exports[`codex transcript regressions > notice item before a failed turn 1`] = `
 {
   "done": {
+    "error": "model refused",
     "exitCode": 1,
     "kind": "done",
-    "stderr": "model refused",
+    "stderr": "",
   },
   "launch": [
     {
@@ -5088,7 +5090,7 @@ model refused",
         "endedAt": "2026-01-01T00:00:00.000Z",
         "error": {
           "exitCode": 1,
-          "stderr": "model refused",
+          "message": "model refused",
         },
         "id": "ride-1",
         "outcome": "error",
@@ -5673,9 +5675,10 @@ do the thing",
 exports[`codex transcript regressions > turn.failed folds into a failed done 1`] = `
 {
   "done": {
+    "error": "model refused",
     "exitCode": 1,
     "kind": "done",
-    "stderr": "model refused",
+    "stderr": "",
   },
   "launch": [
     {
@@ -5784,7 +5787,7 @@ model refused",
         "endedAt": "2026-01-01T00:00:00.000Z",
         "error": {
           "exitCode": 1,
-          "stderr": "model refused",
+          "message": "model refused",
         },
         "id": "ride-1",
         "outcome": "error",

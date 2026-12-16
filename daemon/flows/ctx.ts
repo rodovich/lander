@@ -270,7 +270,14 @@ export type CtxScratch = {
   fresh: boolean
 }
 
-export type TurnResult = { exitCode: number; stderr?: string; cause?: FlowDoneCause }
+// `error` says why the turn failed when the flow knows, such as the error event
+// in the agent's output stream; `stderr` is whatever the CLI printed there.
+export type TurnResult = {
+  exitCode: number
+  stderr?: string
+  error?: string
+  cause?: FlowDoneCause
+}
 
 export type Ctx = {
   turn: CtxTurn
@@ -1172,7 +1179,7 @@ export function createCtxRuntime(
     } catch (e) {
       outcome = {
         exitCode: 1,
-        stderr: e instanceof Error ? e.message : String(e),
+        error: e instanceof Error ? e.message : String(e),
       }
     }
     // Reap before reporting done: a flow may return or throw with children
@@ -1184,6 +1191,7 @@ export function createCtxRuntime(
       kind: 'done',
       exitCode: outcome.exitCode,
       stderr: outcome.stderr ?? '',
+      ...(outcome.error ? { error: outcome.error } : {}),
       ...(outcome.cause ? { cause: outcome.cause } : {}),
     })
   }

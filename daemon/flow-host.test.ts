@@ -118,7 +118,7 @@ describe('flow host selection', () => {
       flows: testFlows(),
     })
     expect(spawn).not.toHaveBeenCalled()
-    expect(events).toEqual([{ kind: 'done', exitCode: 1, stderr: 'unsupported flow: missing' }])
+    expect(events).toEqual([{ kind: 'done', exitCode: 1, error: 'unsupported flow: missing' }])
   })
 
   it('reports a flow failure without retrying through another executor', async () => {
@@ -131,7 +131,7 @@ describe('flow host selection', () => {
     })
     await settle()
     expect(spawn).not.toHaveBeenCalled()
-    expect(events).toEqual([{ kind: 'done', exitCode: 1, stderr: 'flow failed' }])
+    expect(events).toEqual([{ kind: 'done', exitCode: 1, stderr: '', error: 'flow failed' }])
   })
 
   it('drives an orchestration flow by name', async () => {
@@ -704,7 +704,7 @@ describe('flow host', () => {
 
     const done = h.events.at(-1)!
     expect(done).toMatchObject({ kind: 'done', exitCode: 1 })
-    expect(done.kind === 'done' && done.stderr).toContain('boom')
+    expect(done.kind === 'done' && done.error).toBe('boom')
   })
 
   it('relays agent stderr to the host stderr for the idle watchdog', () => {

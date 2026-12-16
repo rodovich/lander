@@ -327,9 +327,8 @@ export function makeFlow({
         }
         return {
           exitCode,
-          // The API error leads: the retry ask quotes the first line, and the
-          // CLI's own stderr can open with a terse machine-formatted diagnostic.
-          stderr: [apiError, stderrText.trim()].filter(Boolean).join('\n'),
+          stderr: stderrText.trim(),
+          ...(apiError ? { error: apiError } : {}),
           ...(resume && sessionNotFound ? { cause: 'session-lost' as const } : {}),
         }
       }

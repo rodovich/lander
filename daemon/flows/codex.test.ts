@@ -506,19 +506,4 @@ describe('Codex flow launch', () => {
     ).toEqual({ model: 'gpt-6-astra', effort: 'low' })
     expect(codexThreadSettings({ thread: { model: null, reasoningEffort: null } })).toEqual({})
   })
-
-  it('leaves the stdin banner out of a failed run’s stderr', async () => {
-    const { result } = await driveFlow(
-      {
-        name: 'out of credits',
-        chunks: [],
-        exitCode: 1,
-        stderrChunks: [
-          'Reading additional input from stdin...\nYour workspace is out of credits.\n',
-        ],
-      },
-      codexFlow(),
-    )
-    expect(result).toEqual({ exitCode: 1, stderr: 'Your workspace is out of credits.' })
-  })
 })
