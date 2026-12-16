@@ -180,9 +180,10 @@ export function buildTaskRows(
   const starredTasks = view === 'starred'
     ? []
     : filteredTasks.filter((t) => t.starred).sort(byRecency)
-  // A managed child belongs among its parent's subtasks rather than in the
-  // list, unless a search or the Starred view is looking for it.
-  const matchedTasks = query || view === 'starred'
+  // Managed children stay out of the list, search results included: each one's
+  // result reaches the user through its parent. Only a starred one is listed on
+  // its own.
+  const matchedTasks = view === 'starred'
     ? filteredTasks
     : filteredTasks.filter((t) => !families.parentOf.has(taskKeyOf(t)))
 

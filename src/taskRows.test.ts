@@ -73,10 +73,25 @@ describe('managed children', () => {
     ])
   })
 
-  it('leaves out a wedged one too, but lists them while searching', () => {
-    const tasks = [parent(), child({ id: 'stuck', status: 'wedged' }), child({ id: 'busy', status: 'riding', title: 'busy one' })]
+  it('leaves out a wedged one too', () => {
+    const tasks = [parent(), child({ id: 'stuck', status: 'wedged' })]
     expect(tags(build(tasks))).toEqual(['s:paced', 'boss'])
-    expect(tags(build(tasks, { query: 'busy' }))).toEqual(['s:riding', 'busy'])
+  })
+
+  it('leaves them out of search results, by title or conversation', () => {
+    const tasks = [
+      parent(),
+      child({ id: 'named', title: 'needle in the title' }),
+      child({ id: 'said' }),
+      task({ id: 'own', title: 'needle of its own' }),
+      task({ id: 'heard' }),
+    ]
+    const matches = new Map([
+      ['proj/said', { count: 1, list: [] }],
+      ['proj/heard', { count: 1, list: [] }],
+    ])
+    const shape = build(tasks, { query: 'needle', matches })
+    expect(shape.orderedTasks.map((t) => t.id).sort()).toEqual(['heard', 'own'])
   })
 
   it('lists a handed-off child, or one whose parent is not loaded', () => {

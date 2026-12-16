@@ -27,7 +27,7 @@ const task = (over: Partial<TaskWithProject> = {}): TaskWithProject => ({
 const render = (
   tasks: TaskWithProject[],
   over: Partial<ComponentProps<typeof TaskList>> = {},
-  view: 'inbox' | 'unread' | 'archived' = 'inbox',
+  view: 'inbox' | 'unread' | 'archived' | 'starred' = 'inbox',
   query = '',
   matches: Map<string, TaskMatches> | null = null,
 ) => {
@@ -254,14 +254,14 @@ describe('TaskList section headers', () => {
     expect(render([task({ status: 'landed' })])).toContain('section-menu')
   })
 
-  // A search lists managed tasks in the sections, but they move only with the
-  // task managing them.
+  // The Starred view lists a starred managed task in the sections, but it moves
+  // only with the task managing it.
   it('offers no archive menu on a section holding only managed tasks', () => {
     const parent = task({ id: 'p', title: 'Parent', status: 'paced' })
     const child = task({
-      id: 'c', title: 'Needle child', status: 'landed', managed: true, spawnedBy: 'p',
+      id: 'c', title: 'Child', status: 'landed', managed: true, spawnedBy: 'p', starred: true,
     })
-    const html = render([parent, child], {}, 'inbox', 'needle')
+    const html = render([parent, child], {}, 'starred')
     expect(html).toContain('task-group-header status landed')
     expect(html).not.toContain('section-menu')
   })
