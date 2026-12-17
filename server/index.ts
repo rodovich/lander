@@ -604,20 +604,8 @@ async function runTurn(
   revived?: RevivedMarker,
 ): Promise<'done' | 'crashed'> {
   const file = path.join(project.dataDir, `${id}.json`)
-  let task: Task
-  try {
-    task = JSON.parse(await readFile(file, 'utf8')) as Task
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e)
-    await mutateTask(file, (t) => {
-      recordUndispatchedRide(
-        t,
-        new Date().toISOString(),
-        `error running assistant: ${message}`,
-      )
-    }).catch(() => {})
-    return 'crashed'
-  }
+  const task = await readTask(project.dataDir, id)
+  if (!task) return 'crashed'
 
   // Wedge a turn that never reached an agent. Nothing was committed, so a retry
   // re-sends the prompt(s). No agent ran to say anything, so the ask's `prompt`
@@ -2663,12 +2651,8 @@ app.patch('/api/:project/tasks/:id', async (c) => {
     if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
     const file = path.join(project.dataDir, `${id}.json`)
 
-    let task: Task
-    try {
-      task = JSON.parse(await readFile(file, 'utf8')) as Task
-    } catch {
-      return c.json({ error: await noSuchTask(project, id) }, 404)
-    }
+    const task = await readTask(project.dataDir, id)
+    if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
 
     const body = await c.req.json<{
       title?: unknown
@@ -3829,7 +3813,8 @@ app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
     if (claimed) void driveClaimedTask(project, id)
 
     const updated = await readTask(project.dataDir, id)
-    return c.json(publicTask(updated ?? (await readTask(project.dataDir, id))!))
+    if (!updated) return c.json({ error: await noSuchTask(project, id) }, 404)
+    return c.json(publicTask(updated))
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
   }

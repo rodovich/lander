@@ -227,6 +227,12 @@ describe('readTask', () => {
     await writeFile(file('wanted'), JSON.stringify(rec({ id: 'other' })))
     expect(await readTask<Rec>(dir, 'wanted')).toBeNull()
   })
+
+  it('returns null for an id that differs from the filename only in case', async () => {
+    // No body id, so only the filename can tell the two apart.
+    await writeFile(file('Mixed'), JSON.stringify({ title: 'hi' }))
+    expect(await readTask<Rec>(dir, 'mixed')).toBeNull()
+  })
 })
 
 describe('writeTask', () => {

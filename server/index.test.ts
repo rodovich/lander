@@ -4055,6 +4055,23 @@ describe('GET /api/:project/tasks/:id', () => {
   })
 })
 
+describe('PATCH /api/:project/tasks/:id', () => {
+  it('404s an id that differs from the task’s only in case', async () => {
+    const { id } = await createTask('case-sensitive id')
+    const swapped = [...id]
+      .map((ch) => (ch === ch.toUpperCase() ? ch.toLowerCase() : ch.toUpperCase()))
+      .join('')
+    const res = await app.request(`/api/${slug}/tasks/${swapped}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', 'x-lander-ui-token': UI_TOKEN },
+      body: JSON.stringify({ title: 'Renamed' }),
+    })
+    expect(res.status).toBe(404)
+    expect(await readdir(tasksDir)).toContain(`${id}.json`)
+    expect(await readTaskField(id, 'title')).toBe('case-sensitive id')
+  })
+})
+
 describe('POST /api/:project/tasks/:id/seen and /unread', () => {
   it('marks all settled updates read while leaving the open ride uncounted', async () => {
     const { id } = await createTask('mark all read')
