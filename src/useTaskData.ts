@@ -252,7 +252,17 @@ export function useTaskData(
     await load()
   }, [load])
 
+  const polledScopeRef = useRef(refreshScope)
   useEffect(() => {
+    // Fast Refresh re-runs this effect on every client edit that reaches App,
+    // so only a real switch of project or pool may drop what's on screen.
+    if (polledScopeRef.current !== refreshScope) {
+      polledScopeRef.current = refreshScope
+      watchedRef.current = null
+      setWatched(null)
+      setLoadedScope(null)
+      clearTasks()
+    }
     if (project === '') return
     // Poll so assistant replies appear once the server appends them.
     //
@@ -278,10 +288,6 @@ export function useTaskData(
       refreshOrderRef.current.invalidate()
       pollRef.current = null
       poll.stop()
-      watchedRef.current = null
-      setWatched(null)
-      setLoadedScope(null)
-      clearTasks()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load])
