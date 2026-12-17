@@ -72,3 +72,14 @@ export async function mutateTaskInPools(
 
 export const taskLinkIndex = new TaskLinkIndex(PROJECTS)
 observeWrites((file, value) => taskLinkIndex.observeWrite(file, value))
+
+// The error for an id that names no task. Naming the id shows a caller what was
+// looked up (a stray `--`, a typo), and "in this project" because a task can't
+// reach tasks in other projects.
+export const noTask = (id: string) => `no task ${id} in this project`
+
+// For a route that reads only the active pool, which would otherwise report an
+// archived task as missing.
+export async function noSuchTask(project: Project, id: string): Promise<string> {
+  return (await readTask(project.archiveDir, id)) ? `task ${id} is archived` : noTask(id)
+}
