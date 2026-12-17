@@ -1,5 +1,3 @@
-import { EventEmitter } from 'node:events'
-import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -13,62 +11,31 @@ import {
   type Ctx,
   type TurnResult,
 } from './ctx'
+import {
+  FakeChild,
+  makeInput as makeHostInput,
+  recordingSpawn,
+  updatesOf,
+} from './testCtx'
 
-class FakeChild extends EventEmitter {
-  stdout = new EventEmitter()
-  stderr = new EventEmitter()
-  kill = vi.fn(() => true)
-}
-
-type SpawnCall = {
-  command: string
-  args: string[]
-  options: SpawnOptions
-  child: FakeChild
-}
-
-function makeStart(over: Partial<StartRunMessage> = {}): StartRunMessage {
-  return {
-    type: 'start-run',
-    runId: 'run-1',
-    taskId: 'task-1',
-    flow: 'claude',
-    project: 'proj',
-    prompt: 'hello',
-    task: {},
-    env: { LANDER_TASK: 'task-1' },
-    ...over,
-  }
-}
-
-function makeInput(
+const makeInput = (
   over: Partial<StartRunMessage> = {},
   input: Partial<HostInput> = {},
-): HostInput {
-  return { start: makeStart(over), root: '/repo', cwd: '/repo', ...input }
-}
+): HostInput => makeHostInput({ flow: 'claude', prompt: 'hello', ...over }, input)
 
 function harness(input: HostInput = makeInput()) {
   const events: HostEvent[] = []
-  const spawns: SpawnCall[] = []
+  const { calls: spawns, spawn } = recordingSpawn()
   const stderr: string[] = []
   const runtime = createCtxRuntime(input, {
     emit: (e) => events.push(e),
     now: () => '2026-01-01T00:00:00.000Z',
     onStderr: (c) => stderr.push(c),
-    spawn: (command, args, options) => {
-      const child = new FakeChild()
-      spawns.push({ command, args, options, child })
-      return child as unknown as ChildProcess
-    },
+    spawn,
   })
   return { events, spawns, stderr, runtime }
 }
 
-const updates = (events: HostEvent[]) =>
-  events.filter((e): e is Extract<HostEvent, { kind: 'update' }> =>
-    e.kind === 'update',
-  )
 const patches = (events: HostEvent[]) =>
   events.filter((e): e is Extract<HostEvent, { kind: 'state-patch' }> =>
     e.kind === 'state-patch',
@@ -114,7 +81,7 @@ describe('ctx runtime — identity', () => {
       return { exitCode: 0 }
     })
 
-    const [u] = updates(h.events)
+    const [u] = updatesOf(h.events)
     expect(u.steps).toEqual([
       {
         kind: 'tool_use',
@@ -163,8 +130,8 @@ describe('ctx runtime — identity', () => {
         return { exitCode: 0 }
       })
 
-    expect(updates(first.events)[0].steps[0].toolUseId).toBe('tool:ride-a:0')
-    expect(updates(second.events)[0].steps[0].toolUseId).toBe('tool:ride-b:0')
+    expect(updatesOf(first.events)[0].steps[0].toolUseId).toBe('tool:ride-a:0')
+    expect(updatesOf(second.events)[0].steps[0].toolUseId).toBe('tool:ride-b:0')
   })
 
   it('folds a late blocked marking onto blockedIds, not a second result', async () => {
@@ -177,7 +144,7 @@ describe('ctx runtime — identity', () => {
       return { exitCode: 0 }
     })
 
-    const [u] = updates(h.events)
+    const [u] = updatesOf(h.events)
     expect(u.steps.filter((s) => s.kind === 'tool_result')).toHaveLength(1)
     expect(u.blockedIds).toEqual(['tool:run-1:0'])
   })
@@ -192,7 +159,7 @@ describe('ctx runtime — identity', () => {
       return { exitCode: 0 }
     })
 
-    expect(updates(h.events).map((u) => u.unknownBlocked)).toEqual([2, 1])
+    expect(updatesOf(h.events).map((u) => u.unknownBlocked)).toEqual([2, 1])
   })
 
   it('does not expose or accept raw ids on handles', async () => {
@@ -306,12 +273,12 @@ describe('ctx runtime — emission cadence and metering', () => {
     // for identical content.
     child.stdout.emit('data', Buffer.from('a\nb\nc\n'))
     await new Promise((r) => setTimeout(r, 0))
-    expect(updates(h.events)).toHaveLength(1)
-    expect(updates(h.events)[0].steps).toHaveLength(3)
+    expect(updatesOf(h.events)).toHaveLength(1)
+    expect(updatesOf(h.events)[0].steps).toHaveLength(3)
 
     child.stdout.emit('data', Buffer.from('d\n'))
     await new Promise((r) => setTimeout(r, 0))
-    expect(updates(h.events)).toHaveLength(2)
+    expect(updatesOf(h.events)).toHaveLength(2)
 
     child.stdout.emit('end')
     child.emit('close', 0)
@@ -334,7 +301,7 @@ describe('ctx runtime — emission cadence and metering', () => {
     child.emit('close', 0)
     await done
 
-    const texts = updates(h.events).flatMap((u) =>
+    const texts = updatesOf(h.events).flatMap((u) =>
       u.steps.map((s) => s.text),
     )
     expect(texts).toEqual(['hello'])
@@ -389,7 +356,7 @@ describe('ctx runtime — emission cadence and metering', () => {
     child.emit('close', 0)
     await done
 
-    const us = updates(h.events)
+    const us = updatesOf(h.events)
     expect(us).toHaveLength(2)
     for (const u of us) {
       expect(u.drivingModel).toBe('claude-opus-4-8')
@@ -421,7 +388,7 @@ describe('ctx runtime — emission cadence and metering', () => {
     child.emit('close', 0)
     await done
 
-    const us = updates(h.events)
+    const us = updatesOf(h.events)
     expect(us[0].usageChanged).toBe(true)
     expect(us[0].usage).toMatchObject({ input: 1, output: 2 })
     expect(us[1].usageChanged).toBe(false)
@@ -894,13 +861,13 @@ describe('ctx runtime — orchestration', () => {
         ctx.emit.message('collected the diff')
         ctx.state.set(['phase'], 'awaiting-approval')
         // Nothing on the wire yet — no spawn has drained.
-        expect(updates(h.events)).toHaveLength(0)
+        expect(updatesOf(h.events)).toHaveLength(0)
         expect(patches(h.events)).toHaveLength(0)
 
         await ctx.wedge({ options: [{ id: 'go', label: 'Open PR' }] })
 
         // Both are out, and they were out BEFORE the request went.
-        expect(updates(h.events).length).toBeGreaterThan(0)
+        expect(updatesOf(h.events).length).toBeGreaterThan(0)
         expect(patches(h.events)).toHaveLength(1)
         expect(patches(h.events)[0].ops[0]).toMatchObject({
           op: 'set',
@@ -1014,7 +981,7 @@ describe('ctx runtime — orchestration', () => {
         const ref = await ctx.attachments.put('diff.patch', '+added')
         expect(ref).toEqual({ id: 'att-1', name: 'diff.patch' })
         // Flushed first, so the ref lands on the message already said.
-        expect(updates(h.events).length).toBeGreaterThan(0)
+        expect(updatesOf(h.events).length).toBeGreaterThan(0)
         return { exitCode: 0 }
       })
       expect(calls[0].url).toBe(

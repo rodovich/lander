@@ -11,7 +11,7 @@ import { CODEX_GOLDENS } from './codex.goldens'
 import type { HostEvent } from '../host-protocol'
 import type { Item } from '../../server/tasks'
 import { applyEvents } from './testTask'
-import { driveFlow, FIXED_NOW, goldenInput, type Golden } from './testCtx'
+import { driveFlow, FIXED_NOW, goldenInput, updatesOf, type Golden } from './testCtx'
 
 const TASK_PROMPT = 'Task prompt.'
 const LANDER_BIN = '/repo/bin/lander'
@@ -43,11 +43,6 @@ function codexFlow() {
     readProjectDoc: NO_PROJECT_DOC,
   })
 }
-
-const updatesOf = (events: HostEvent[]) =>
-  events.filter(
-    (e): e is Extract<HostEvent, { kind: 'update' }> => e.kind === 'update',
-  )
 
 const launchOf = (spawns: { command: string; args: string[]; cwd?: string; envDelta: Record<string, string> }[]) =>
   spawns.map((s) => ({

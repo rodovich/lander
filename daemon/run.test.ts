@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { ChildProcess } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { StartRunMessage } from '../server/protocol'
 import type { HostEvent, HostInput } from './host-protocol'
 import {
   createRunManager,
@@ -9,6 +8,7 @@ import {
   type RunManagerOptions,
 } from './run'
 import { providerCaps } from './flows/index'
+import { makeStart } from './flows/testCtx'
 
 // A stand-in for the flow-host subprocess. Its stdin captures the HostInput the
 // daemon writes; its stdout/stderr are pushed by the test to drive the supervisor;
@@ -30,20 +30,6 @@ class FakeHost extends EventEmitter {
     on() {},
   }
   kill = vi.fn(() => true)
-}
-
-function makeStart(over: Partial<StartRunMessage> = {}): StartRunMessage {
-  return {
-    type: 'start-run',
-    runId: 'run-1',
-    taskId: 'task-1',
-    flow: 'codex',
-    project: 'proj',
-    prompt: 'prompt',
-    task: {},
-    env: { LANDER_TASK: 'task-1' },
-    ...over,
-  }
 }
 
 function harness(opts: Partial<RunManagerOptions> = {}) {

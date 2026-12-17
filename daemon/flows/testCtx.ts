@@ -1,25 +1,50 @@
-// Transcript fixtures run through the real flow runtime with fake subprocesses.
-// Each inner array of lines is one stdout chunk, preserving flush cadence.
+// The daemon tests' shared fixtures: run inputs, fake subprocesses, and
+// transcripts run through the real flow runtime. Each inner array of transcript
+// lines is one stdout chunk, preserving flush cadence.
 
 import { EventEmitter } from 'node:events'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
+import { vi } from 'vitest'
 import type { StartRunMessage } from '../../server/protocol'
 import type { HostEvent, HostInput } from '../host-protocol'
 import { createCtxRuntime, type Ctx, type TurnResult } from './ctx'
 
+export function makeStart(over: Partial<StartRunMessage> = {}): StartRunMessage {
+  return {
+    type: 'start-run',
+    runId: 'run-1',
+    taskId: 'task-1',
+    flow: 'codex',
+    project: 'proj',
+    prompt: 'prompt',
+    task: {},
+    env: { LANDER_TASK: 'task-1' },
+    ...over,
+  }
+}
+
+export function makeInput(
+  over: Partial<StartRunMessage> = {},
+  input: Partial<HostInput> = {},
+): HostInput {
+  return { start: makeStart(over), root: '/repo', cwd: '/repo', ...input }
+}
+
+export const updatesOf = (events: HostEvent[]) =>
+  events.filter(
+    (e): e is Extract<HostEvent, { kind: 'update' }> => e.kind === 'update',
+  )
+
 export class FakeChild extends EventEmitter {
   stdout = new EventEmitter()
   stderr = new EventEmitter()
-  killed = false
-  kill = (_signal?: string): boolean => {
-    this.killed = true
-    return true
-  }
+  kill = vi.fn((_signal?: string) => true)
 }
 
 export type SpawnCapture = {
   command: string
   args: string[]
+  options: SpawnOptions
   cwd?: string
   // Only the vars the code under test ADDS — comparing whole environments would
   // drown the assert in the ambient process env.
@@ -44,6 +69,7 @@ export function recordingSpawn(baseEnv: NodeJS.ProcessEnv = process.env) {
     calls.push({
       command,
       args,
+      options,
       cwd: options.cwd as string | undefined,
       env,
       envDelta,
@@ -71,22 +97,13 @@ export type Golden = {
 }
 
 export function goldenInput(g: Golden): HostInput {
-  return {
-    start: {
-      type: 'start-run',
-      runId: 'ride-1',
-      taskId: 'task-1',
-      flow: 'claude',
-      project: 'proj',
-      prompt: 'do the thing',
-      task: {},
-      env: { LANDER_TASK: 'task-1', LANDER_PROJECT: 'proj' },
-      ...g.start,
-    },
-    root: '/repo',
-    cwd: '/repo',
-    ...g.input,
-  }
+  return makeInput({
+    runId: 'ride-1',
+    flow: 'claude',
+    prompt: 'do the thing',
+    env: { LANDER_TASK: 'task-1', LANDER_PROJECT: 'proj' },
+    ...g.start,
+  }, g.input)
 }
 
 // Keep transcript timestamps independent of the wall clock.

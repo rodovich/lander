@@ -1,13 +1,11 @@
-import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
-import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { describe, expect, it, vi } from 'vitest'
 import type { StartRunMessage } from '../server/protocol'
 import type { HostEvent, HostInput } from './host-protocol'
 import { runHost } from './flow-host'
 import { makeFlow as makeClaudeFlow } from './flows/claude'
 import { makeFlow as makeCodexFlow } from './flows/codex'
-import { settle } from './flows/testCtx'
+import { makeInput, recordingSpawn, settle, updatesOf } from './flows/testCtx'
 import { deliveryDigest, fillTaskPrompt } from './task-management'
 import { projectDocBlock } from '../flow/project-doc'
 
@@ -17,42 +15,8 @@ const SCRATCH_DIR_ARGS = [...new Set(['/tmp', tmpdir()])].flatMap((dir) => [
   dir,
 ])
 
-class FakeChild extends EventEmitter {
-  stdout = new EventEmitter()
-  stderr = new EventEmitter()
-  kill = vi.fn(() => true)
-}
-
-type SpawnCall = {
-  command: string
-  args: string[]
-  options: SpawnOptions
-  child: FakeChild
-}
-
 function line(event: unknown): Buffer {
   return Buffer.from(`${JSON.stringify(event)}\n`)
-}
-
-function makeStart(over: Partial<StartRunMessage> = {}): StartRunMessage {
-  return {
-    type: 'start-run',
-    runId: 'run-1',
-    taskId: 'task-1',
-    flow: 'codex',
-    project: 'proj',
-    prompt: 'prompt',
-    task: {},
-    env: { LANDER_TASK: 'task-1' },
-    ...over,
-  }
-}
-
-function makeInput(
-  over: Partial<StartRunMessage> = {},
-  input: Partial<HostInput> = {},
-): HostInput {
-  return { start: makeStart(over), root: '/repo', cwd: '/repo', ...input }
 }
 
 const TASK_PROMPT = 'Lander instructions.'
@@ -90,13 +54,8 @@ const GIT_PART = 'Git status as of this message:\n\non branch test'
 // which is what every other test in this file assumes.
 function harness(readProjectDoc: (dir: string) => string | undefined = () => undefined) {
   const events: HostEvent[] = []
-  const spawns: SpawnCall[] = []
+  const { calls: spawns, spawn } = recordingSpawn()
   const stderr: string[] = []
-  const spawn = (command: string, args: string[], options: SpawnOptions) => {
-    const child = new FakeChild()
-    spawns.push({ command, args, options, child })
-    return child as unknown as ChildProcess
-  }
   const run = (input: HostInput) =>
     runHost(input, {
       emit: (e) => events.push(e),
@@ -683,9 +642,8 @@ describe('flow host', () => {
     child.emit('close', 0)
     await settle()
 
-    const updates = h.events.filter((e) => e.kind === 'update')
-    const final = updates.at(-1)!
-    expect(final.kind === 'update' && final.usage).toMatchObject({
+    const final = updatesOf(h.events).at(-1)!
+    expect(final.usage).toMatchObject({
       cacheRead: 10,
       cacheMiss: { reason: 'system_changed', missedTokens: 48815 },
     })
@@ -745,14 +703,10 @@ describe('flow host', () => {
 
   it('builds the bundled flows when none are injected', async () => {
     const events: HostEvent[] = []
-    const spawns: SpawnCall[] = []
+    const { calls: spawns, spawn } = recordingSpawn()
     runHost(makeInput({ flow: 'codex', prompt: 'x' }), {
       emit: (e) => events.push(e),
-      spawn: (command, args, options) => {
-        const child = new FakeChild()
-        spawns.push({ command, args, options, child })
-        return child as unknown as ChildProcess
-      },
+      spawn,
       now: () => '2026-01-01T00:00:00.000Z',
     })
 
