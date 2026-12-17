@@ -18,29 +18,21 @@ describe('reply', () => {
 
   it('sends the body an async handler resolves to', async () => {
     const h = harness()
-    await h.reply('hook-run-result', 'r2', async () => ({
-      ok: true,
-      report: { outcome: 'ran' as const, reports: [] },
-    }))
+    await h.reply('app-log-result', 'r2', async () => ({ ok: true, text: 'log' }))
     expect(h.sent).toEqual([
-      {
-        type: 'hook-run-result',
-        requestId: 'r2',
-        ok: true,
-        report: { outcome: 'ran', reports: [] },
-      },
+      { type: 'app-log-result', requestId: 'r2', ok: true, text: 'log' },
     ])
   })
 
   it('answers a synchronous throw instead of letting it escape', async () => {
     const h = harness()
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const pending = h.reply('hooks-resolve-result', 'r3', () => {
+    const pending = h.reply('watcher-run-result', 'r3', () => {
       throw new Error('unknown slug')
     })
     await pending
     expect(h.sent).toEqual([
-      { type: 'hooks-resolve-result', requestId: 'r3', ok: false, error: 'unknown slug', status: 500 },
+      { type: 'watcher-run-result', requestId: 'r3', ok: false, error: 'unknown slug', status: 500 },
     ])
   })
 

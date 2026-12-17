@@ -20,10 +20,6 @@ import type {
   SessionMessage,
   TurnContextMessage,
   StatePatchMessage,
-  HooksResolveMessage,
-  HooksResolution,
-  HookRunMessage,
-  HookRunReport,
   WatcherRunMessage,
   WatcherOutcome,
   TelemetryItem,
@@ -199,8 +195,6 @@ export function sendToDaemon(msg: ServerToDaemon): boolean {
     if (target) runOwner.set(msg.runId, target)
   } else if (
     msg.type === 'project-grant' ||
-    msg.type === 'hooks-resolve' ||
-    msg.type === 'hook-run' ||
     msg.type === 'watcher-run' ||
     msg.type === 'app-status' ||
     msg.type === 'app-action' ||
@@ -209,10 +203,6 @@ export function sendToDaemon(msg: ServerToDaemon): boolean {
     msg.type === 'release-checkout'
   ) {
     // Not tied to a run, so there is no owner to follow — the primary answers.
-    //
-    // For `hook-run` that means a DRAINING daemon may receive it, in the moment
-    // between its drain starting and its draining `register` reaching us. The
-    // daemon refuses one while draining and the server treats that as a hold.
     target = primary
   } else {
     target = runOwner.get(msg.runId) ?? primary
@@ -281,77 +271,6 @@ export function requestProjectGrant(input: {
       onTimeout: {
         ok: false,
         error: 'daemon did not answer project grant request',
-        status: 504,
-      },
-      onUnsent: {
-        ok: false,
-        error: 'no daemon connected for this project',
-        status: 503,
-      },
-    },
-  )
-}
-
-export type HooksResolveResponse = {
-  ok: boolean
-  error?: string
-  status?: number
-  resolution?: HooksResolution
-}
-
-// Ask the daemon what a checkout declares under `.lander/hooks/`. Read-only and
-// fast (a couple of `ls-tree`s and a bounded `log`), so it shares the grant
-// path's timeout rather than the longer one a hook *run* will need.
-export function requestHooksResolution(
-  input: Omit<HooksResolveMessage, 'type' | 'requestId'> & {
-    timeoutMs?: number
-  },
-): Promise<HooksResolveResponse> {
-  const { timeoutMs, ...msg } = input
-  return askDaemon<HooksResolveResponse>(
-    (requestId) => ({ type: 'hooks-resolve', requestId, ...msg }),
-    {
-      timeoutMs: timeoutMs ?? 15_000,
-      onTimeout: {
-        ok: false,
-        error: 'daemon did not answer hook resolution request',
-        status: 504,
-      },
-      onUnsent: {
-        ok: false,
-        error: 'no daemon connected for this project',
-        status: 503,
-      },
-    },
-  )
-}
-
-export type HookRunResponse = {
-  ok: boolean
-  error?: string
-  status?: number
-  report?: HookRunReport
-}
-
-// Ask the daemon to run one approved hook. Unlike every other exchange here this
-// one waits out a whole body, so its timeout is the top of the ladder the daemon
-// enforces from below: the body's own budget, then the daemon's hard group kill
-// and report assembly, then this. A late reply is dropped by settleRequest, and
-// a dropped reply means the fire is retried against a body whose direct effects
-// are explicitly not deduped — so the ordering is the contract, not a guess.
-export function requestHookRun(
-  // `waitMs` is how long WE wait; `timeoutMs`/`killMs` on the message are the
-  // body's budget and the daemon's kill, both below it.
-  input: Omit<HookRunMessage, 'type' | 'requestId'> & { waitMs: number },
-): Promise<HookRunResponse> {
-  const { waitMs, ...msg } = input
-  return askDaemon<HookRunResponse>(
-    (requestId) => ({ type: 'hook-run', requestId, ...msg }),
-    {
-      timeoutMs: waitMs,
-      onTimeout: {
-        ok: false,
-        error: 'daemon did not answer hook run request',
         status: 504,
       },
       onUnsent: {
@@ -659,22 +578,6 @@ export function attachDaemonServer(
             error: msg.error,
             status: msg.status,
           } satisfies ProjectGrantResponse)
-          break
-        case 'hooks-resolve-result':
-          settleRequest(msg.requestId, {
-            ok: msg.ok,
-            error: msg.error,
-            status: msg.status,
-            resolution: msg.resolution,
-          } satisfies HooksResolveResponse)
-          break
-        case 'hook-run-result':
-          settleRequest(msg.requestId, {
-            ok: msg.ok,
-            error: msg.error,
-            status: msg.status,
-            report: msg.report,
-          } satisfies HookRunResponse)
           break
         case 'watcher-run-result':
           settleRequest(msg.requestId, {

@@ -1,11 +1,7 @@
 // Child-process plumbing shared by the daemon, its host processes, and what
-// those hosts spawn. Node builtins only, so a hook host can import it.
+// those hosts spawn.
 
-import {
-  spawn,
-  type ChildProcess,
-  type StdioOptions,
-} from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ROOT } from './paths'
@@ -14,23 +10,19 @@ import { ROOT } from './paths'
 // load-bearing:
 //
 //   - **`node --import tsx <entry>`, not the `tsx` bin.** The bin is a wrapper
-//     that re-spawns Node with three stdio entries, so any extra descriptor
-//     opened here (the hook host's fd 3) never reaches the entry. daemon-watch
-//     spawns the daemon the same way.
+//     process, so the child would be the wrapper rather than the entry.
+//     daemon-watch spawns the daemon the same way (daemon-spawn.mjs).
 //   - **`cwd` is lander's own root**, because `--import tsx` resolves against
 //     the child's cwd. At a project root it works in this repository and fails
 //     with ERR_MODULE_NOT_FOUND in every other one. The directory the work
 //     happens in travels in the host's input instead.
 //   - **Detached**, so the host leads its own process group and
 //     killProcessGroup takes everything it spawned down with it.
-export function spawnHostProcess(
-  entry: string,
-  stdio: StdioOptions = ['pipe', 'pipe', 'pipe'],
-): ChildProcess {
+export function spawnHostProcess(entry: string): ChildProcess {
   return spawn(process.execPath, ['--import', 'tsx', entry], {
     cwd: ROOT,
     detached: true,
-    stdio,
+    stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...process.env },
   })
 }

@@ -3330,8 +3330,6 @@ app.post('/api/:project/tasks/:id/archive', async (c) => {
     const key = taskKey(project.slug, id)
     if (archived) archiving.add(key)
     try {
-      // Refused before anything moves, since moving a task back doesn't bring
-      // back the hook fires archiving it dropped.
       if (archived) {
         const riding = async () => {
           for (const child of descendants) {

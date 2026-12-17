@@ -221,71 +221,6 @@ export type AckMessage = {
   runId: string
 }
 
-// ── Task hooks ─────────────────────────────────────────────────────────────
-// A hook is a flow module a project checks in at
-// `.lander/hooks/<trigger>/<by>/<name>.js` and lander runs when some other task
-// reaches a defined state (docs/tmp/hooks.md). Resolving which modules a tree
-// declares is a git question, so the daemon answers it; whether a given version
-// may run is an approval question, so the server answers that. The two halves
-// meet on these shapes, and neither carries the other's knowledge: the daemon
-// never learns what is approved, and the server's store is an opaque set of
-// (path, blob) strings with no repository semantics.
-
-// One (trigger, by) directory pair to enumerate. An absent field matches every
-// value at that level, so `{}` selects everything the tree declares. Both are
-// open sets of directory names rather than closed unions — adding a principal
-// later must not mean touching a mirrored type.
-export type HookSelector = { trigger?: string; by?: string }
-
-// The approval unit: a path together with the blob it carried. The pair rather
-// than the blob alone, because with the trigger in the path the same content at a
-// different path fires at a different time.
-export type HookPair = { path: string; blob: string }
-
-// One module a commit reaches under `.lander/hooks/`.
-export type HookDeclaration = {
-  path: string
-  blob: string
-  trigger: string
-  by: string
-  name: string
-  // Blobs this path carried earlier in the enumerated commit's ancestry, most
-  // recent first, excluding `blob` itself — the fallback candidates when the
-  // declared version is not approved.
-  ancestry: string[]
-  // The ancestry walk hit its commit limit, so the list is a prefix rather than
-  // the whole history of the path.
-  ancestryTruncated?: boolean
-}
-
-export type HooksResolution = {
-  // The checkout the tree was read from — a task's worktree when it has one.
-  cwd: string
-  // The commit enumerated. Absent when nothing is reachable to enumerate from.
-  commit?: string
-  // Why there is no commit: 'not-a-repo' | 'unborn-head'.
-  reason?: string
-  // Present when the request asked to enumerate; empty when the tree declares
-  // nothing matching.
-  declared?: HookDeclaration[]
-  trustRoot?: {
-    ref: string
-    // Absent when the ref does not resolve in this checkout.
-    commit?: string
-    // Why it did not: 'unresolved-ref' | 'invalid-ref'.
-    reason?: string
-    // Every pair the trust root's tip carries under `.lander/hooks/`, when the
-    // request asked to enumerate.
-    tip?: HookPair[]
-    // Of the pairs the request asked about, those found at that path somewhere in
-    // the trust root's history — a version that has since moved on from the tip.
-    found?: HookPair[]
-    // Paths whose history walk hit its limit, so a miss on one means "not found
-    // within the limit" rather than "never on the trust root".
-    historyTruncated?: string[]
-  }
-}
-
 // Which checkout to work in, as hints the daemon resolves the same way it
 // resolves a run's launch dir — so a task working in its own checkout is
 // answered from that checkout. All absent → the project root.
@@ -298,106 +233,6 @@ export type CheckoutHints = {
   worktreeOf?: string
   flow?: string
   recordedCwd?: string
-}
-
-// Ask the daemon what a checkout declares. Request/response like
-// `project-grant`: the server correlates on `requestId` and times out on its own.
-export type HooksResolveMessage = CheckoutHints & {
-  type: 'hooks-resolve'
-  requestId: string
-  // The project slug; the daemon maps it to a host path.
-  project: string
-  // The remote-tracking ref this project approves wholesale, when it designates
-  // one. The server holds the setting; the daemon only reads the ref.
-  trustRoot?: string
-  // Enumerate the tree (and, with a trust root, that ref's tip).
-  declare?: { select?: HookSelector[]; ancestryLimit?: number }
-  // Scan the trust root's history for these pairs — the second phase, for
-  // declared pairs the server could answer from neither the tip nor its store.
-  history?: { pairs: HookPair[]; limit?: number }
-}
-
-// Run one approved hook against one target. Request/response like
-// `hooks-resolve`, with a much longer timeout: a body may run for minutes.
-//
-// The daemon spawns a short-lived host per run and never imports the body
-// itself. Hook bodies are user-authored code with daemon privileges, and a throw
-// or a hang in-process would take down the owner of every in-flight run — the
-// same containment reasoning that puts a ride's flow in its own host, and the
-// reason the in-process `onGrant`/`onStatus` pattern is explicitly not the
-// precedent here.
-export type HookRunMessage = {
-  type: 'hook-run'
-  requestId: string
-  // The project slug; the daemon maps it to a host path.
-  project: string
-  // The fire this run answers. Minted when the fire was recorded and stable
-  // across retries, so an interrupted run's retry is recognizable as the same
-  // fire on both sides.
-  fireId: string
-  // The target, plus the hints that locate its checkout — resolved the same way
-  // a run's launch dir is, so a task working in its own checkout is answered
-  // from that checkout.
-  target: { id: string } & Omit<CheckoutHints, 'taskId'>
-  trigger: {
-    kind: string
-    by: string
-    at: string
-    // `ride-ended` only: the ride that closed, and how.
-    rideId?: string
-    outcome?: string
-  }
-  hook: {
-    path: string
-    // The blob to materialize — `HookOutcome.runs`, which is the declared
-    // version when it is approved and the most recent approved ancestor when it
-    // is not. Named for the field it comes from, because dispatching the
-    // *declared* blob instead would make an approved hook stop running the
-    // moment anyone committed an unreviewed edit.
-    runs: string
-    name: string
-    trigger: string
-    by: string
-  }
-  // How the host reaches the server back, and what it presents. Server-owned,
-  // exactly as StartRunMessage.env is.
-  callback: { api: string; project: string; token: string }
-  // The body's own budget, and the point at which the daemon kills the host
-  // group regardless. Both below the server's wait, so a late report is never
-  // dropped by a timed-out exchange.
-  timeoutMs: number
-  killMs: number
-}
-
-// What a hook run did, as the host reports it and the server records it.
-export type HookRunReport = {
-  // `refused` is the T7 case — approval withdrawn between dispatch and
-  // materialization. `credential-unknown` is deliberately separate: the server
-  // restarts on every `server/**` edit and no longer holds the token, which is
-  // nobody's fault and must neither read as a revocation nor finish the fire.
-  outcome:
-    | 'ran'
-    | 'refused'
-    | 'credential-unknown'
-    | 'already-running'
-    | 'error'
-    | 'timeout'
-  // What ctx.report was given, in order.
-  reports: string[]
-  // The tail of whatever the body and its children wrote to stdout/stderr. The
-  // host's own event stream is on fd 3, so this is the body's alone.
-  output?: string
-  error?: string
-  durationMs?: number
-}
-
-export type HookRunResultMessage = {
-  type: 'hook-run-result'
-  requestId: string
-  ok: boolean
-  error?: string
-  status?: number
-  report?: HookRunReport
 }
 
 // A bundled watcher, as the daemon announces it.
@@ -544,8 +379,6 @@ export type ServerToDaemon =
   | InterruptMessage
   | ResumeFromMessage
   | AckMessage
-  | HooksResolveMessage
-  | HookRunMessage
   | WatcherRunMessage
   | ReleaseCheckoutMessage
 
@@ -774,15 +607,6 @@ export type StatePatchMessage = {
   rev: number
 }
 
-export type HooksResolveResultMessage = {
-  type: 'hooks-resolve-result'
-  requestId: string
-  ok: boolean
-  error?: string
-  status?: number
-  resolution?: HooksResolution
-}
-
 // A project's cleanup command failed, so the task's worktree was kept.
 export type CheckoutCleanupFailedMessage = {
   type: 'checkout-cleanup-failed'
@@ -807,6 +631,4 @@ export type DaemonToServer =
   | StatePatchMessage
   | ProjectGrantResultMessage
   | TelemetryMessage
-  | HooksResolveResultMessage
-  | HookRunResultMessage
   | WatcherRunResultMessage

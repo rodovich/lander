@@ -1,5 +1,5 @@
-// Codex profile and --config argv helpers, kept free of server dependencies
-// so short-lived hook hosts can import them.
+// Codex profile and --config argv helpers, shared by the Codex flow and the
+// one-shot in assist.ts.
 
 export type CodexConfigOptions = {
   // A `~/.codex/config.toml` profile name, when the deployment designates one.

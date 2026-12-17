@@ -2,8 +2,6 @@ import type {
   AppActionResultMessage,
   AppLogResultMessage,
   AppStatusResultMessage,
-  HookRunResultMessage,
-  HooksResolveResultMessage,
   ProjectGrantResultMessage,
   WatcherRunResultMessage,
 } from '../server/protocol'
@@ -11,8 +9,6 @@ import type {
 // The daemon's answers to requests the server holds open until a reply arrives.
 export type ReplyMessage =
   | ProjectGrantResultMessage
-  | HooksResolveResultMessage
-  | HookRunResultMessage
   | WatcherRunResultMessage
   | AppStatusResultMessage
   | AppActionResultMessage

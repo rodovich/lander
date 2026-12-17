@@ -1,8 +1,8 @@
-// The host daemon: supervises a flow-host subprocess per run and a hook-host
-// subprocess per hook fire, and relays their results to the server over a
-// WebSocket. It holds the project host paths (its own argv) and resolves each
-// run's launch directory locally, so the server can stay host-agnostic and
-// (later) move into a container. Phase 1: same host, same user, same credentials.
+// The host daemon: supervises a flow-host subprocess per run, and relays its
+// results to the server over a WebSocket. It holds the project host paths (its
+// own argv) and resolves each run's launch directory locally, so the server can
+// stay host-agnostic and (later) move into a container. Phase 1: same host,
+// same user, same credentials.
 //
 // Usage: node daemon/index.ts /path/to/project [/path/to/another ...]
 //   env: LANDER_WS (server ws url, default ws://localhost:6181/daemon)
@@ -11,7 +11,7 @@
 //          hosts and agent children this process spawns — see server/secrets.ts)
 
 import path from 'node:path'
-import { ROOT, isInside, isSafePathSegment } from './paths'
+import { ROOT, isInside } from './paths'
 import { realpath } from 'node:fs/promises'
 import { projectDirs, projectSlug } from '../server/projects'
 import {
@@ -26,8 +26,6 @@ import type {
   ServerToDaemon,
   RegisteredMessage,
   StartRunMessage,
-  HooksResolveMessage,
-  HookRunMessage,
   WatcherRunMessage,
   CheckoutHints,
   ProjectGrantMessage,
@@ -44,8 +42,6 @@ import type {
 } from '../server/protocol'
 import { createReply, type ReplyBody, type ReplyMessage } from './reply'
 import { taskApiHeaders } from './task-api'
-import { gitExec, resolveHooks } from './hooks'
-import { createHookRuns, runHook } from './hook-run'
 import { bundledWatcherMetas, runWatcher } from './watchers'
 import { statSync } from 'node:fs'
 import { createAppManager } from './app-manager'
@@ -276,8 +272,8 @@ function prepareRun(msg: StartRunMessage, paths: RunPaths): Promise<void> | unde
   })
 }
 
-// Removals in progress, counted by the drain like runs and hook hosts: a
-// daemon on its way out must not exit halfway through `git worktree remove`.
+// Removals in progress, counted by the drain like runs: a daemon on its way out
+// must not exit halfway through `git worktree remove`.
 let releasesHeld = 0
 
 function releaseCheckout(msg: ReleaseCheckoutMessage): void {
@@ -366,8 +362,6 @@ function resolveTaskCwd(
 } {
   const root = pathBySlug.get(project)
   if (!root) throw new Error(`daemon serves no project for slug ${project}`)
-  // The server keeps a checkout until every task that reads it, its owner and
-  // any task sharing it, has no hook fires left to dispatch.
   if (hints.taskId && projectOptions.worktrees(root)) {
     const checkout = existingCheckout(root, hints.worktreeOf ?? hints.taskId)
     if (checkout) return { root, cwd: checkout }
@@ -379,23 +373,6 @@ function resolveTaskCwd(
 }
 
 const FILES_ROOT = process.env.LANDER_FILES_ROOT?.trim() || defaultFilesRoot()
-
-// Where a hook body may keep durable state, per project. A NEW convention, not
-// an existing one: the daemon's other per-project directory (attachments) lives
-// under the OS temp dir, which is right for a cache and wrong for anything a
-// hook is accumulating deliberately. Provided rather than left to a body to
-// guess — the project root is the repository, where logs do not belong, and the
-// server's data layout is not something the daemon knows.
-const HOOK_STATE_ROOT =
-  process.env.LANDER_HOOK_STATE_ROOT?.trim() ||
-  path.join(LANDER_HOME, 'hook-state')
-
-function hookStateDir(slug: string): string {
-  // The slug is the daemon's own (projectSlug strips everything but
-  // [A-Za-z0-9._-]), but it reaches a path join, so refuse anything that could
-  // walk out of the root rather than trusting provenance.
-  return path.join(HOOK_STATE_ROOT, isSafePathSegment(slug) ? slug : 'unknown')
-}
 
 // Fetch an attachment's bytes from the server's authed download endpoint,
 // authenticating as the task (the same LANDER_TOKEN/headers the in-task CLI
@@ -460,18 +437,8 @@ const runManager = createRunManager({
 // source edit): finish the runs we're riding, take no new ones, and exit once
 // they're all done — so a code edit never interrupts an in-flight turn. SIGTERM,
 // the max-drain cap, stops them instead.
-// Fire ids whose hook host is alive right now. Held so a hook run counts as work
-// for the drain and is killed with everything else — a hook host is not a
-// `runManager` run, so without this a daemon told to hand off would see
-// `runsHeld() === 0` and `process.exit(0)` straight through a running body,
-// orphaning a detached process that still holds a live credential while the
-// server waits out its timeout and the next sweep dispatches the same fire to
-// the successor. Not hypothetical: daemon-watch sends SIGUSR2 on every
-// `daemon/**` edit.
-const hookRuns = createHookRuns()
-
 const drain = createDrain({
-  runsHeld: () => runManager.size() + hookRuns.held() + releasesHeld,
+  runsHeld: () => runManager.size() + releasesHeld,
   exit: () => {
     console.log('drained; exiting for handoff')
     process.exit(0)
@@ -539,9 +506,6 @@ function onMessage(raw: string): void {
     case 'project-grant':
       void reply('project-grant-result', msg.requestId, () => grantProject(msg))
       return
-    case 'hooks-resolve':
-      void reply('hooks-resolve-result', msg.requestId, () => resolveHooksFor(msg))
-      return
     case 'app-status':
       void reply('app-status-result', msg.requestId, () => handleAppStatus(msg))
       return
@@ -559,8 +523,6 @@ function onMessage(raw: string): void {
         console.error(`app touch for ${msg.project}/${msg.taskId} failed:`, e)
       }
       return
-    case 'hook-run':
-      return runHookFire(msg)
     // Taken while draining too: a watcher only reads, and is bounded by its budget.
     case 'watcher-run':
       void reply('watcher-run-result', msg.requestId, () => handleWatcherRun(msg))
@@ -639,22 +601,6 @@ async function grantProject(
   // require an isolation boundary.
   await onGrant(undefined, { projectPath, rule: msg.rule })
   return { ok: true }
-}
-
-// Read-only and answerable while draining: it spawns no run and holds nothing,
-// so a daemon on its way out can still answer one.
-async function resolveHooksFor(
-  msg: HooksResolveMessage,
-): Promise<ReplyBody<'hooks-resolve-result'>> {
-  const { root, cwd } = resolveTaskCwd(msg.project, msg)
-  const resolution = await resolveHooks(gitExec, {
-    root,
-    cwd,
-    ...(msg.trustRoot ? { trustRoot: msg.trustRoot } : {}),
-    ...(msg.declare ? { declare: msg.declare } : {}),
-    ...(msg.history ? { history: msg.history } : {}),
-  })
-  return { ok: true, resolution }
 }
 
 function appContext(project: string, taskId: string) {
@@ -763,66 +709,16 @@ async function handleWatcherRun(
   return { ok: true, outcome }
 }
 
-function runHookFire(msg: HookRunMessage): void {
-  let held = false
-  const run = async (): Promise<ReplyBody<'hook-run-result'>> => {
-    // Refused while draining, unlike hooks-resolve: this one spawns a host that
-    // may run for minutes, and a daemon on its way out must not accept work it
-    // would have to abandon. The server treats the refusal as a hold, with no
-    // report item, and retries on whichever daemon is primary by then. One can
-    // still reach us in the moment between the drain starting and our draining
-    // `register` reaching the server.
-    if (drain.draining() || exiting)
-      return {
-        ok: false,
-        error: `daemon ${exiting ? 'stopping' : 'draining'}; hook not run`,
-        status: 503,
-      }
-    // A fire already running here is not run again. Two live bodies for one
-    // fire is a strictly stronger hazard than the retry-after-death that bodies
-    // are asked to tolerate.
-    if (hookRuns.has(msg.fireId))
-      return { ok: true, report: { outcome: 'already-running', reports: [] } }
-    const { root, cwd } = resolveTaskCwd(msg.project, {
-      ...msg.target,
-      taskId: msg.target.id,
-    })
-    // Registered before the spawn, and synchronously with this message, so a
-    // shutdown in the gap still counts it and a duplicate fire finds it held;
-    // the real kill replaces this as soon as the host exists.
-    hookRuns.hold(msg.fireId)
-    held = true
-    const report = await runHook(msg, {
-      projectRoot: root,
-      targetCwd: cwd,
-      stateDir: hookStateDir(msg.project),
-      onSpawn: (kill) => hookRuns.arm(msg.fireId, kill),
-    })
-    return { ok: true, report }
-  }
-  void reply('hook-run-result', msg.requestId, run).finally(() => {
-    // Released once runHook has settled, which it does on the host's `close`
-    // (so a host still tearing down holds the drain), and after the reply is
-    // sent (so a drain exit can't beat it out).
-    if (!held) return
-    hookRuns.release(msg.fireId)
-    drain.check()
-  })
-}
-
 // On our own termination (decision 2 aborts in-flight turns anyway), take no
 // new work and stop what we hold. Runs get a graceful stop, which lets a
 // SIGTERMed agent end background work of its own outside its host's process
 // group, and we wait for their hosts to close so that stop's SIGKILL fallback
 // can still fire — though not past STOP_WAIT_CAP_MS, so a host that never
-// reports closing can't keep us running beside our successor. Hook hosts are
-// not runs, so runManager does not know about them; we kill their detached
-// process groups outright.
+// reports closing can't keep us running beside our successor.
 const STOP_WAIT_CAP_MS = 3 * HOST_STOP_GRACE_MS
 let exiting = false
 function stopChildrenAndExit(): void {
   exiting = true
-  hookRuns.killAll()
   setTimeout(() => process.exit(0), STOP_WAIT_CAP_MS).unref()
   // A draining daemon's apps now belong to its replacement.
   const stoppingApps = drain.draining()
@@ -835,8 +731,7 @@ process.on('SIGINT', stopChildrenAndExit)
 
 // Graceful handoff: the dev supervisor sends SIGUSR2 on a daemon source edit
 // instead of killing us (SIGUSR1 is reserved by Node for the inspector). Once
-// draining, start-run and hook-run are refused, and drain.ts exits as soon as no
-// run or hook fire is held.
+// draining, start-run is refused, and drain.ts exits as soon as no run is held.
 process.on('SIGUSR2', () => {
   if (drain.draining()) return
   console.log(`draining ${runManager.size()} run(s) before handoff`)

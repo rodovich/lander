@@ -9,7 +9,7 @@ import {
   closeRunChannel,
   requestResume,
   requestProjectGrant,
-  requestHooksResolution,
+  requestWatcherRun,
   daemonConnected,
   daemonServes,
 } from './daemon'
@@ -318,55 +318,6 @@ describe('daemon transport handoff', () => {
     await waitFor(() => !daemonConnected())
   })
 
-  it('routes hook resolution to the primary daemon and resolves its result', async () => {
-    const d = await connectDaemon(port)
-    d.register()
-    await waitFor(() => daemonServes('proj'))
-
-    const result = requestHooksResolution({
-      project: 'proj',
-      trustRoot: 'origin/main',
-      declare: { select: [{ trigger: 'landed', by: 'any' }] },
-      timeoutMs: 1000,
-    })
-    await waitFor(() => d.received.some((m) => m.type === 'hooks-resolve'))
-    const req = d.received.find((m) => m.type === 'hooks-resolve')
-    expect(req).toMatchObject({
-      type: 'hooks-resolve',
-      project: 'proj',
-      trustRoot: 'origin/main',
-      declare: { select: [{ trigger: 'landed', by: 'any' }] },
-    })
-    // `timeoutMs` is the server's own bookkeeping and has no business on the wire.
-    expect(req && 'timeoutMs' in req).toBe(false)
-
-    const resolution = {
-      cwd: '/tmp/proj',
-      commit: 'c0ffee',
-      declared: [
-        {
-          path: '.lander/hooks/landed/any/cleanup.js',
-          blob: 'b10b',
-          trigger: 'landed',
-          by: 'any',
-          name: 'cleanup',
-          ancestry: [],
-        },
-      ],
-    }
-    d.send({
-      type: 'hooks-resolve-result',
-      requestId: req && 'requestId' in req ? req.requestId : '',
-      ok: true,
-      resolution,
-    })
-
-    await expect(result).resolves.toMatchObject({ ok: true, resolution })
-
-    await d.close()
-    await waitFor(() => !daemonConnected())
-  })
-
   // The two correlated exchanges share one pending-request map, so a reply must
   // settle its own caller and nobody else's.
   it('settles concurrent exchanges independently', async () => {
@@ -380,23 +331,25 @@ describe('daemon transport handoff', () => {
       rule: 'Bash(npm test)',
       timeoutMs: 1000,
     })
-    const hooks = requestHooksResolution({
+    const watcher = requestWatcherRun({
       project: 'proj',
-      declare: {},
-      timeoutMs: 1000,
+      watcher: 'gh-checks',
+      args: {},
+      timeoutMs: 500,
+      waitMs: 1000,
     })
-    await waitFor(() => d.received.some((m) => m.type === 'hooks-resolve'))
-    const hooksReq = d.received.find((m) => m.type === 'hooks-resolve')
+    await waitFor(() => d.received.some((m) => m.type === 'watcher-run'))
+    const watcherReq = d.received.find((m) => m.type === 'watcher-run')
     const grantReq = d.received.find((m) => m.type === 'project-grant')
 
     // Answered out of order, deliberately.
     d.send({
-      type: 'hooks-resolve-result',
-      requestId: hooksReq && 'requestId' in hooksReq ? hooksReq.requestId : '',
-      ok: true,
-      resolution: { cwd: '/tmp/proj', declared: [] },
+      type: 'watcher-run-result',
+      requestId: watcherReq && 'requestId' in watcherReq ? watcherReq.requestId : '',
+      ok: false,
+      error: 'unknown watcher',
     })
-    await expect(hooks).resolves.toMatchObject({ ok: true })
+    await expect(watcher).resolves.toMatchObject({ ok: false, error: 'unknown watcher' })
     d.send({
       type: 'project-grant-result',
       requestId: grantReq && 'requestId' in grantReq ? grantReq.requestId : '',
@@ -408,10 +361,16 @@ describe('daemon transport handoff', () => {
     await waitFor(() => !daemonConnected())
   })
 
-  it('answers a hook resolution at once when no daemon is connected', async () => {
+  it('answers a watcher run at once when no daemon is connected', async () => {
     await waitFor(() => !daemonConnected())
     await expect(
-      requestHooksResolution({ project: 'proj', declare: {}, timeoutMs: 1000 }),
+      requestWatcherRun({
+        project: 'proj',
+        watcher: 'gh-checks',
+        args: {},
+        timeoutMs: 500,
+        waitMs: 1000,
+      }),
     ).resolves.toMatchObject({ ok: false, status: 503 })
   })
 })
