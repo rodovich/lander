@@ -1,9 +1,4 @@
-import {
-  mkdir,
-  readdir,
-  readFile,
-  writeFile,
-} from 'node:fs/promises'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { clearAnnouncedFlows } from './flows'
@@ -15,7 +10,6 @@ import {
   createTask,
   post,
   readTaskField,
-  settled,
   slug,
   tasksDir,
 } from './test-server'
@@ -72,7 +66,6 @@ describe('flow registry endpoint', () => {
 describe('the title length limit', () => {
   const ID = 'tsk-titled'
   const seed = async (): Promise<void> => {
-    await mkdir(tasksDir, { recursive: true })
     await writeFile(
       path.join(tasksDir, `${ID}.json`),
       JSON.stringify({

@@ -1,10 +1,4 @@
-import {
-  mkdir,
-  readdir,
-  readFile,
-  rm,
-  writeFile,
-} from 'node:fs/promises'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -34,7 +28,6 @@ describe('privileged paths by principal', () => {
     over: Record<string, unknown> = {},
     taskDirectory = tasksDir,
   ) => {
-    await mkdir(taskDirectory, { recursive: true })
     await writeFile(
       path.join(taskDirectory, `${id}.json`),
       JSON.stringify({
@@ -121,7 +114,6 @@ describe('privileged paths by principal', () => {
     })
     let headers = taskAuth(caller === 'parent' ? 'ride-parent' : 'ride-sibling')
     if (caller === 'foreign-project') {
-      await mkdir(secondTasksDir, { recursive: true })
       await seedTask(id, { token: 'foreign-token' }, secondTasksDir)
       headers = { ...taskAuth(id, 'foreign-token'), 'x-lander-project': secondSlug }
     }
@@ -149,7 +141,6 @@ describe('privileged paths by principal', () => {
     })
     let headers = taskAuth(caller === 'self' ? id : `launch-${caller}`)
     if (caller === 'foreign-project') {
-      await mkdir(secondTasksDir, { recursive: true })
       await seedTask(id, { token: 'foreign-token' }, secondTasksDir)
       headers = { ...taskAuth(id, 'foreign-token'), 'x-lander-project': secondSlug }
     }

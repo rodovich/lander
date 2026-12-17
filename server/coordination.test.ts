@@ -1,7 +1,6 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { projectSlug } from './projects'
 import { MAX_ACTION_TEXT } from './task-actions'
 import {
   AT,
@@ -398,7 +397,6 @@ describe('acting task coordination history', () => {
 
     // The same id in another project is not self. A task principal is the pair
     // (project slug, id), so this remote status change must still be recorded.
-    await mkdir(secondTasksDir, { recursive: true })
     await writeFile(
       path.join(secondTasksDir, `${actor.id}.json`),
       JSON.stringify({

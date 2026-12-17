@@ -1,9 +1,4 @@
-import {
-  mkdir,
-  readdir,
-  readFile,
-  writeFile,
-} from 'node:fs/promises'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
@@ -33,7 +28,6 @@ import {
   dataRoot,
   post,
   releaseCheckoutIfAtRest,
-  settled,
   slug,
   tasksDir,
   writesDuring,
@@ -207,7 +201,6 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
   }
 
   beforeAll(async () => {
-    await mkdir(tasksDir, { recursive: true })
     http = createServer()
     attachDaemonServer(http, { token: UI_TOKEN })
     await new Promise<void>((r) => http.listen(0, r))
@@ -470,7 +463,7 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
   // retry. Also runs on the beforeAll daemon.
   it('ignores a sealed run’s session writes and failure', async () => {
     const id = 'sealed-mid-run'
-    await seed(id, { status: 'idle' })
+    await seed(id, { status: 'riding' })
     expect(
       (await post(`/api/${slug}/tasks/${id}/messages`, { message: 'go' })).status,
     ).toBe(200)
@@ -519,7 +512,7 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
 
   it('marks the open ride while its run waits on background work', async () => {
     const id = 'waiting-ride'
-    await seed(id, { status: 'idle' })
+    await seed(id, { status: 'riding' })
     expect(
       (await post(`/api/${slug}/tasks/${id}/messages`, { message: 'go' })).status,
     ).toBe(200)
@@ -1124,7 +1117,7 @@ describe('flow dispatch gate', () => {
       JSON.stringify({
         id,
         title: 'Gate task',
-        status: 'paced',
+        status: 'riding',
         createdAt: AT,
         updatedAt: AT,
         shape: 2,
@@ -1172,9 +1165,6 @@ describe('flow dispatch gate', () => {
   }
 
   beforeAll(async () => {
-    // Created lazily by task creation elsewhere in this file, so seed() alone
-    // can't rely on it (notably when this describe runs under a -t filter).
-    await mkdir(tasksDir, { recursive: true })
     http = createServer()
     attachDaemonServer(http, { token: UI_TOKEN })
     await new Promise<void>((r) => http.listen(0, r))
