@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { errorMessage } from '../shared/errorMessage'
 import { loadWatchers, setWatcherEnabled } from './api'
 import { PanelHeader } from './panelHeader'
 import type { Watcher } from './types'
@@ -14,7 +15,7 @@ export function WatchersPanel({ onClose }: { onClose: () => void }) {
     try {
       setWatchers(await loadWatchers())
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     }
   }, [])
 
@@ -29,7 +30,7 @@ export function WatchersPanel({ onClose }: { onClose: () => void }) {
       await setWatcherEnabled(watcher.name, enabled)
       await reload()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorMessage(e))
     } finally {
       setBusy(false)
     }

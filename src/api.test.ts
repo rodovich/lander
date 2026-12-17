@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { loadShownTasks, loadTask, loadTaskLinks } from './api'
+import { loadShownTasks, loadTask, loadTaskLinks, sendJson } from './api'
 
 let seen: string[]
 
@@ -157,6 +157,9 @@ describe('read timeouts', () => {
     await expect(loadTaskLinks()).rejects.toThrow(
       'no response from /api/task-links within 30s',
     )
+    await expect(sendJson('/api/p/tasks/t/retitle')).rejects.toThrow(
+      'no response from /api/p/tasks/t/retitle within 90s',
+    )
   })
 
   it('passes every other failure through untouched', async () => {
@@ -202,6 +205,35 @@ describe('unreadable bodies', () => {
     await expect(loadShownTasks(['p'], false)).rejects.toThrow(
       'unreadable response from /api/p/tasks?view=summary (HTTP 200)',
     )
+  })
+
+  it('reads a mutation’s failure the same way', async () => {
+    respond('', { status: 502, statusText: 'Bad Gateway' })
+    await expect(sendJson('/api/p/tasks/t/messages')).rejects.toThrow(
+      '/api/p/tasks/t/messages failed: HTTP 502 Bad Gateway',
+    )
+    respond(JSON.stringify({ error: 'message is required' }), { status: 400 })
+    await expect(sendJson('/api/p/tasks/t/messages')).rejects.toThrow('message is required')
+  })
+})
+
+describe('sendJson', () => {
+  it('POSTs JSON by default, and takes the method, body and headers it is given', async () => {
+    const calls: RequestInit[] = []
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      calls.push(init)
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    })
+    expect(await sendJson('/a', { body: '{}' })).toEqual({ ok: true })
+    await sendJson('/b', { method: 'PATCH', headers: {} })
+    expect(calls[0]).toMatchObject({
+      method: 'POST',
+      body: '{}',
+      headers: { 'content-type': 'application/json' },
+      signal: expect.any(AbortSignal),
+    })
+    expect(calls[1].method).toBe('PATCH')
+    expect(calls[1].headers).toEqual({})
   })
 })
 

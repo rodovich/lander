@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { errorMessage } from '../shared/errorMessage'
 import { loadAttachment, loadTask } from './api'
 import { GalleryModal, OpenGalleryContext, type Gallery } from './attachments'
 import { Composer } from './composer'
@@ -151,7 +152,7 @@ function useEmbeddedTask(taskRef: TaskRef, onPollError: (message: string | null)
       onPollError(null)
     } catch (e) {
       if (order.current.settle(request))
-        onPollError(e instanceof Error ? e.message : String(e))
+        onPollError(errorMessage(e))
     }
   }, [taskRef, beginRefresh, onPollError])
 

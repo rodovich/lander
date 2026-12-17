@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { errorMessage } from '../shared/errorMessage'
 import { loadStats } from './api'
 import { BarChart, HeatmapChart, type SeriesColor } from './charts'
 import { PanelHeader } from './panelHeader'
@@ -69,7 +70,7 @@ export function StatsPanel({
     let live = true
     loadStats().then(
       (loaded) => live && setFacts(loaded),
-      (e: unknown) => live && setError(e instanceof Error ? e.message : String(e)),
+      (e: unknown) => live && setError(errorMessage(e)),
     )
     return () => {
       live = false

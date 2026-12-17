@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
-import { uiHeaders } from './api'
+import { errorMessage } from '../shared/errorMessage'
+import { sendJson } from './api'
 import { unreadMarker } from './readMarker'
 import { taskKeyOf } from './taskRef'
 import { taskFamilies } from './taskRows'
@@ -70,32 +71,22 @@ export function useTaskActions(opts: {
       if (!quiet) setError(null)
       const mutation = beginTaskMutation(task, patch)
       try {
-        const r = await fetch(
+        const body = await sendJson<TaskWithProject>(
           `/api/${proj}/tasks/${task.id}${action ? `/${action}` : ''}`,
           action
-            ? {
-                method: 'POST',
-                headers: uiHeaders(),
-                ...(opts.body !== undefined
-                  ? { body: JSON.stringify(opts.body) }
-                  : {}),
-              }
-            : {
-                method: 'PATCH',
-                headers: uiHeaders(),
-                body: JSON.stringify(patch),
-              },
+            ? opts.body !== undefined
+              ? { body: JSON.stringify(opts.body) }
+              : {}
+            : { method: 'PATCH', body: JSON.stringify(patch) },
         )
-        const body = await r.json().catch(() => ({}))
-        if (!r.ok) throw new Error(body.error ?? r.statusText)
         finishTaskMutation(mutation, {
-          ...(body as TaskWithProject),
+          ...body,
           projectSlug: proj,
         })
         return true
       } catch (err) {
         finishTaskMutation(mutation)
-        if (!quiet) setError(err instanceof Error ? err.message : String(err))
+        if (!quiet) setError(errorMessage(err))
         return false
       }
     },
@@ -159,18 +150,9 @@ export function useTaskActions(opts: {
         moving.push(...(childrenOf.get(taskKeyOf(moving[i])) ?? []))
       const removals = moving.map(beginTaskRemoval)
       try {
-        const r = await fetch(
-          `/api/${task.projectSlug}/tasks/${task.id}/archive`,
-          {
-            method: 'POST',
-            headers: uiHeaders(),
-            body: JSON.stringify({ archived }),
-          },
-        )
-        if (!r.ok) {
-          const body = await r.json().catch(() => ({}))
-          throw new Error(body.error ?? r.statusText)
-        }
+        await sendJson(`/api/${task.projectSlug}/tasks/${task.id}/archive`, {
+          body: JSON.stringify({ archived }),
+        })
         for (const removal of removals) finishTaskRemoval(removal, true)
       } catch (err) {
         for (const removal of removals) finishTaskRemoval(removal, false)
@@ -186,7 +168,7 @@ export function useTaskActions(opts: {
       try {
         await moveTask(task, archived)
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorMessage(err))
       }
     },
     [setError, moveTask],
@@ -207,7 +189,7 @@ export function useTaskActions(opts: {
       const failed = results.find((r) => r.status === 'rejected')
       if (failed) {
         const err = failed.reason
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorMessage(err))
       }
     },
     [setError, moveTask],
@@ -237,17 +219,13 @@ export function useTaskActions(opts: {
       const proj = current.projectSlug
       setError(null)
       try {
-        const r = await fetch(`/api/${proj}/tasks/${id}/allow`, {
-          method: 'POST',
-          headers: uiHeaders(),
+        await sendJson(`/api/${proj}/tasks/${id}/allow`, {
           body: JSON.stringify({ rule, scope }),
         })
-        const body = await r.json()
-        if (!r.ok) throw new Error(body.error ?? r.statusText)
         if (scope === 'task') await refresh()
         return true
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorMessage(err))
         return false
       }
     },
@@ -310,16 +288,12 @@ export function useTaskActions(opts: {
       setAnsweringBy((prev) => ({ ...prev, [key]: true }))
       setError(null)
       try {
-        const r = await fetch(`/api/${proj}/tasks/${id}/asks/${askId}/answer`, {
-          method: 'POST',
-          headers: uiHeaders(),
+        await sendJson(`/api/${proj}/tasks/${id}/asks/${askId}/answer`, {
           body: JSON.stringify(body),
         })
-        const resBody = await r.json()
-        if (!r.ok) throw new Error(resBody.error ?? r.statusText)
         await refresh()
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
+        setError(errorMessage(err))
       } finally {
         setAnsweringBy((prev) => ({ ...prev, [key]: false }))
       }

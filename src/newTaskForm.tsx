@@ -1,5 +1,6 @@
 import { memo, useState } from 'react'
-import { uiHeaders, uploadAttachments } from './api'
+import { errorMessage } from '../shared/errorMessage'
+import { sendJson, uploadAttachments } from './api'
 import { ComposerPanel } from './composerPanel'
 import { agentDisplayName } from '../shared/agentDisplay'
 import { useSessionState } from './hooks'
@@ -46,24 +47,19 @@ export const NewTaskForm = memo(function NewTaskForm({
     setError(null)
     try {
       const attachments = await uploadAttachments(targetSlug, newFiles)
-      const r = await fetch(`/api/${targetSlug}/tasks`, {
-        method: 'POST',
-        headers: uiHeaders(),
+      const created = await sendJson<Task>(`/api/${targetSlug}/tasks`, {
         body: JSON.stringify({
           message,
           flow,
           ...(attachments.length ? { attachments } : {}),
         }),
       })
-      const body = await r.json()
-      if (!r.ok) throw new Error(body.error ?? r.statusText)
-      const created = body as Task
       admit({ ...created, projectSlug: targetSlug })
       onCreated(created.id, targetSlug)
       setMessage('')
       setNewFiles([])
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorMessage(err))
     } finally {
       setSubmitting(false)
     }

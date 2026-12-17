@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { uiHeaders, uploadAttachments } from './api'
+import { errorMessage } from '../shared/errorMessage'
+import { sendJson, uploadAttachments } from './api'
 import { useSessionState } from './hooks'
 import { migrateLegacyTaskValues, taskKeyOf } from './taskRef'
 import type { TaskLink, TaskWithProject } from './types'
@@ -96,22 +97,18 @@ export function useReplyDrafts(
     setError(null)
     try {
       const attachments = await uploadAttachments(slug, files)
-      const r = await fetch(`/api/${slug}/tasks/${id}/messages`, {
-        method: 'POST',
-        headers: uiHeaders(),
+      await sendJson(`/api/${slug}/tasks/${id}/messages`, {
         body: JSON.stringify({
           message: text,
           ...(attachments.length ? { attachments } : {}),
         }),
       })
-      const body = await r.json()
-      if (!r.ok) throw new Error(body.error ?? r.statusText)
       setReplies((prev) => ({ ...prev, [key]: '' }))
       setFilesBy((prev) => ({ ...prev, [key]: [] }))
       onSent()
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorMessage(err))
     } finally {
       setSendingBy((prev) => ({ ...prev, [key]: false }))
     }

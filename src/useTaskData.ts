@@ -7,6 +7,7 @@ import {
   type TaskSearchRequest,
   type TaskSearchResult,
 } from './api'
+import { errorMessage } from '../shared/errorMessage'
 import { useDebounced, useSessionState } from './hooks'
 import { localDayStart } from './format'
 import type { TaskLinkResolver } from './markdown'
@@ -28,8 +29,6 @@ const SEARCH_SETTLE_MS = 150
 
 const EMPTY_TASKS: TaskWithProject[] = []
 const EMPTY_APP_TASKS: Set<string> = new Set()
-
-const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // The client's task data: the displayed task list and its polling, the open
 // task's conversation, the server's search of the listed conversations, the
