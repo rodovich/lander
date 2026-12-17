@@ -7,7 +7,7 @@
 import path from 'node:path'
 import type { RecoveryReason, Step, Usage } from '../shared/stream'
 import type { Attachment } from './attachments'
-import type { RevivedMarker, ScheduledRide } from './protocol'
+import type { CheckoutHints, RevivedMarker, ScheduledRide } from './protocol'
 import type { ContextAction, ContextDetails } from '../shared/context'
 // The one value we import (the rest of this module's imports are types):
 // recordStatusTransition settles open asks on the crossing. asks.ts imports only
@@ -275,6 +275,19 @@ export function checkoutReleasable(
 ): boolean {
   if (task.runId || openRide(task) || task.pendingHooks?.length) return false
   return archived || managerEnded || task.status === 'landed'
+}
+
+export function checkoutHints(
+  id: string,
+  task: { flow?: string; agent?: string; cwd?: string; worktreeOf?: string },
+): CheckoutHints {
+  const flow = task.flow ?? task.agent
+  return {
+    taskId: id,
+    ...(task.worktreeOf ? { worktreeOf: task.worktreeOf } : {}),
+    ...(flow ? { flow } : {}),
+    ...(task.cwd ? { recordedCwd: task.cwd } : {}),
+  }
 }
 
 // Open a ride for a run being handed to the daemon: push `{ id, startedAt }`. The

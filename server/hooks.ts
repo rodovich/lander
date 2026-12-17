@@ -20,6 +20,7 @@ import type { Project } from './projects'
 import { mutateJson, readTask } from './store'
 import { readFile } from 'node:fs/promises'
 import { requestHooksResolution } from './daemon'
+import { checkoutHints } from './tasks'
 import type {
   CheckoutHints,
   HookDeclaration,
@@ -467,17 +468,4 @@ export async function taskCheckout(
     worktreeOf?: string
   }>(project.dataDir, id)
   return task ? checkoutHints(id, task) : null
-}
-
-export function checkoutHints(
-  id: string,
-  task: { flow?: string; agent?: string; cwd?: string; worktreeOf?: string },
-): CheckoutHints {
-  const flow = task.flow ?? task.agent
-  return {
-    taskId: id,
-    ...(task.worktreeOf ? { worktreeOf: task.worktreeOf } : {}),
-    ...(flow ? { flow } : {}),
-    ...(task.cwd ? { recordedCwd: task.cwd } : {}),
-  }
 }

@@ -90,6 +90,7 @@ import {
   armScheduledRelaunch,
   startRide,
   clearRunPointers,
+  checkoutHints,
   closeRide,
   isSealedRun,
   openRide,
@@ -167,7 +168,6 @@ import {
   selectorsFor,
   setTrustRoot,
   taskCheckout,
-  checkoutHints,
 } from './hooks'
 import { readHookCredential } from './hook-runs'
 import { dispatchPendingHooks, hookDispatchInFlightFor } from './hook-dispatch'

@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   approveHookPairs,
   candidatePairs,
-  checkoutHints,
   clearHookMissCache,
   effectiveApprovals,
   emptyHooksStore,
@@ -24,6 +23,7 @@ import {
   type HooksStore,
 } from './hooks'
 import type { HooksResolution } from './protocol'
+import { checkoutHints } from './tasks'
 
 const AT = '2026-01-01T00:00:00.000Z'
 const CLEANUP = '.lander/hooks/landed/any/cleanup.js'
