@@ -68,10 +68,6 @@ import {
   taskFlow,
   recordStatusTransition,
   recordAttachmentOnMessage,
-  migrateArtifactsToAttachments,
-  hasArtifactRecords,
-  migrateSeenAt,
-  needsSeenAtMigration,
   turnAttachments,
   deliverQueuedBatch,
   applyRelaunch,
@@ -211,8 +207,7 @@ function newTaskId(): string {
 // length bound and the closed character class (no `/` or `.`) keep it path-safe.
 type Task = {
   // The task's own id (a short nanoid; legacy tasks carry the uuid they were
-  // keyed by — backfilled from the filename, see backfillIds). Always equals the
-  // task's filename stem.
+  // keyed by). Always equals the task's filename stem.
   id: string
   agent?: string
   // The driver flow for this task. Absent on every task created before step 4,
@@ -253,11 +248,8 @@ type Task = {
   // The read marker: the ISO timestamp the viewer has read the conversation up
   // through, which the client compares each timeline entry against (see
   // src/readMarker.ts). Set to creation time on a new task, advanced
-  // monotonically by /seen as the viewer reads, set back by /unread, and
-  // migrated at boot from the `seenAt` it replaced (see migrateSeenAt).
+  // monotonically by /seen as the viewer reads, and set back by /unread.
   readThrough?: string
-  // The replaced marker, present only until the boot migration drops it.
-  seenAt?: string
   starred?: true
   // The id of the task that spawned this one (`lander launch`), or absent
   // for tasks a human started from the UI. Records provenance — the same
@@ -4118,103 +4110,16 @@ export async function recoverQueues(): Promise<void> {
   }
 }
 
-// Walk every task record in every configured project and apply a one-time
-// migration; docs/architecture.md, "Durable data migrations", covers the shape and
-// why each part of it is there. `apply` runs under mutateTask because a hot reload
-// can fire a migration into a record a turn is streaming into. `prepare` exists
-// because that callback is synchronous, so anything the visit must consult has to
-// be gathered per project up front.
-async function backfillTasks(spec: {
-  label: string
-  prepare?: (project: Project) => Promise<void>
-  needsWork: (task: Task) => boolean
-  apply: (task: Task, project: Project) => void
-}): Promise<void> {
-  let touched = 0
-  for (const project of PROJECTS) {
-    await spec.prepare?.(project)
-    for (const dir of [project.dataDir, project.archiveDir]) {
-      let names: string[]
-      try {
-        names = await readdir(dir)
-      } catch {
-        continue
-      }
-      for (const name of names) {
-        if (!name.endsWith('.json')) continue
-        const file = path.join(dir, name)
-        try {
-          const task = JSON.parse(await readFile(file, 'utf8')) as Task
-          if (!spec.needsWork(task)) continue
-          await mutateTask(file, (t) => {
-            if (spec.needsWork(t)) spec.apply(t, project)
-          })
-          touched++
-        } catch {
-          // skip unreadable/invalid files
-        }
-      }
-    }
-  }
-  if (touched) console.log(`${spec.label}: migrated ${touched} task(s)`)
-}
-
-// Fold every task's artifact records into plain attachments. Reports its totals
-// because it drops refs: this rewrites conversation history, and doing that
-// silently would be worse than the wart it fixes.
-async function backfillArtifactsToAttachments(): Promise<void> {
-  let live = new Set<string>()
-  let moved = 0
-  let dropped = 0
-  let surfaced = 0
-  await backfillTasks({
-    label: 'artifacts→attachments',
-    prepare: async (project) => {
-      try {
-        live = new Set(await readdir(project.attachmentsDir))
-      } catch {
-        live = new Set()
-      }
-    },
-    needsWork: hasArtifactRecords,
-    apply: (t) => {
-      const counts = migrateArtifactsToAttachments(t, live)
-      moved += counts.moved
-      dropped += counts.dropped
-      surfaced += counts.surfaced
-    },
-  })
-  if (moved || dropped || surfaced)
-    console.log(
-      `artifacts→attachments: ${moved} ref(s) moved, ${surfaced} orphaned slot(s) ` +
-        `surfaced, ${dropped} ref(s) dropped (blob deleted by a pre-fix republish)`,
-    )
-}
-
-// Replace every task's `seenAt` with the `readThrough` marker (see
-// migrateSeenAt). One clock reading for the whole pass: a caught-up task is read
-// through the moment the migration ran.
-async function backfillReadThrough(): Promise<void> {
-  const now = new Date().toISOString()
-  await backfillTasks({
-    label: 'seenAt→readThrough',
-    needsWork: needsSeenAtMigration,
-    apply: (t) => migrateSeenAt(t, now),
-  })
-}
-
 const port = Number(process.env.PORT ?? 6181)
 if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
   // Before the boot work below, so a slow boot shows up as a blocked loop.
   writeSlowLine = fileWriter(path.join(DATA_ROOT, 'logs', 'slow.log'))
   slowLog.start()
 
-  // Finish durable migrations, then claim every recoverable active task before
-  // accepting archive or mutation requests. driveTask takes its in-memory claim
-  // synchronously before its first await, so recoverQueues may return while the
-  // daemon reattachment proceeds without leaving an unguarded move window.
-  await backfillArtifactsToAttachments()
-  await backfillReadThrough()
+  // Claim every recoverable active task before accepting archive or mutation
+  // requests. driveTask takes its in-memory claim synchronously before its first
+  // await, so recoverQueues may return while the daemon reattachment proceeds
+  // without leaving an unguarded move window.
   await recoverQueues()
 
   // Loopback only: this API controls agent processes and serves private task

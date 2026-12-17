@@ -218,11 +218,12 @@ earned its place:
   That is usually fine — nothing reads them either — but it means "the migration
   has run everywhere" is only ever true of the *configured* projects.
 
-`backfillTasks` in `server/index.ts` is that shape as a helper. Three earlier
-migrations — `backfillIds`, `backfillAgents`, `backfillSeen` — were retired once
-every configured project read clean; recover one from git history
-(`git log -S backfillIds -- server/index.ts`) rather than rewriting the pattern
-from this description.
+No migration is live today. Each one reads every configured project's task
+files, archives included, before the server listens, so it lengthens every hot
+reload; retire it once those projects read clean. The last helper with that
+shape was `backfillTasks`; recover it from git history
+(`git log -S backfillTasks -- server/index.ts`) rather than rewriting the
+pattern from this description.
 
 **A migration runs on every hot reload, not just a deliberate restart.** The API
 runs under `tsx watch`, so saving the file that adds one restarts the process and

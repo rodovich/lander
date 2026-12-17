@@ -3,12 +3,8 @@ import {
   publicTask,
   taskSummary,
   taskFlow,
-  migrateSeenAt,
-  needsSeenAtMigration,
   recordStatusTransition,
   recordAttachmentOnMessage,
-  migrateArtifactsToAttachments,
-  hasArtifactRecords,
   lastTurnPrompts,
   turnAttachments,
   deliverQueuedBatch,
@@ -384,58 +380,6 @@ describe('taskSummary', () => {
   })
 })
 
-describe('migrateSeenAt', () => {
-  const NOW = '2026-01-02T00:00:00.000Z'
-  const conversation = () => ({
-    items: [
-      userItem('u1', AT),
-      flowItem('f1', 'r1', later(1)),
-      userItem('u2', later(3)),
-      flowItem('f2', 'r2', later(4)),
-    ],
-    rides: [
-      { id: 'r1', startedAt: later(1), endedAt: later(2), outcome: 'done' } as Ride,
-      { id: 'r2', startedAt: later(4), endedAt: later(5), outcome: 'done' } as Ride,
-    ],
-  })
-
-  it('reads a caught-up task through now', () => {
-    // The old marker sat at the last ride's start, which was "caught up".
-    const t = { ...conversation(), seenAt: later(4) } as Parameters<typeof migrateSeenAt>[0]
-    migrateSeenAt(t, NOW)
-    expect(t.readThrough).toBe(NOW)
-    expect('seenAt' in t).toBe(false)
-  })
-
-  it('reads an unread task through the human’s last message', () => {
-    const t = { ...conversation(), seenAt: later(3) } as Parameters<typeof migrateSeenAt>[0]
-    migrateSeenAt(t, NOW)
-    expect(t.readThrough).toBe(later(3))
-  })
-
-  it('does not take another task’s message for the human’s', () => {
-    const c = conversation()
-    c.items.push(userItem('sent', later(6), { from: { task: 'other', via: 'send' } }))
-    const t = { ...c, seenAt: '' } as Parameters<typeof migrateSeenAt>[0]
-    migrateSeenAt(t, NOW)
-    expect(t.readThrough).toBe(later(3))
-  })
-
-  it('reads a task with no marker through now', () => {
-    const t = conversation() as Parameters<typeof migrateSeenAt>[0]
-    migrateSeenAt(t, NOW)
-    expect(t.readThrough).toBe(NOW)
-  })
-
-  it('keeps a marker already migrated, shedding a stray seenAt', () => {
-    const t = { ...conversation(), readThrough: later(1), seenAt: '' }
-    expect(needsSeenAtMigration(t)).toBe(true)
-    migrateSeenAt(t, NOW)
-    expect(t).toMatchObject({ readThrough: later(1) })
-    expect(needsSeenAtMigration(t)).toBe(false)
-  })
-})
-
 describe('lastTurnPrompts', () => {
   it('returns the trailing run of user items before the last ride', () => {
     const t = {
@@ -730,89 +674,6 @@ describe('recordAttachmentOnMessage', () => {
     const empty = { items: [] as Item[] }
     expect(recordAttachmentOnMessage(empty, blob(), AT)).toBeUndefined()
     expect(empty.items).toHaveLength(0)
-  })
-})
-
-describe('migrateArtifactsToAttachments', () => {
-  const art = (id: string, name = 'out.txt', size = 5) => ({
-    id,
-    name,
-    mime: 'text/plain',
-    size,
-    createdAt: AT,
-    updatedAt: AT,
-  })
-  // The legacy field is gone from MessageItem, so a fixture standing in for a
-  // pre-migration record has to add it back the way the stored JSON has it.
-  type Legacy = MessageItem & { artifacts?: ReturnType<typeof art>[] }
-  const legacy = (it: MessageItem, arts: ReturnType<typeof art>[]): Legacy =>
-    Object.assign(it as Legacy, { artifacts: arts })
-
-  it('moves a live ref onto the item that published it and drops the slot', () => {
-    const host = legacy(flowItem('a', 'r1'), [art('b1')])
-    const t = { items: [host] as Item[], artifacts: [art('b1')] }
-    const counts = migrateArtifactsToAttachments(t, new Set(['b1']))
-    expect(counts).toEqual({ moved: 1, dropped: 0, surfaced: 0 })
-    expect(host.attachments).toEqual([
-      { id: 'b1', name: 'out.txt', mime: 'text/plain', size: 5 },
-    ])
-    expect(host.artifacts).toBeUndefined()
-    expect(t.artifacts).toBeUndefined()
-  })
-
-  it('drops a ref whose blob was deleted by a republish', () => {
-    // The old model's shape: an earlier publish's ref left behind after its blob
-    // was unlinked, plus the current one.
-    const host = legacy(flowItem('a', 'r1'), [art('gone'), art('b2', 'out.txt', 9)])
-    const t = { items: [host] as Item[], artifacts: [art('b2', 'out.txt', 9)] }
-    const counts = migrateArtifactsToAttachments(t, new Set(['b2']))
-    expect(counts).toEqual({ moved: 1, dropped: 1, surfaced: 0 })
-    expect(host.attachments!.map((a) => a.id)).toEqual(['b2'])
-  })
-
-  it('surfaces a slot no item referenced, rather than losing its last pointer', () => {
-    const spoke = flowItem('said something', 'r1')
-    const t = { items: [spoke] as Item[], artifacts: [art('b1', 'diff.patch')] }
-    const counts = migrateArtifactsToAttachments(t, new Set(['b1']))
-    expect(counts).toEqual({ moved: 0, dropped: 0, surfaced: 1 })
-    expect(spoke.attachments!.map((a) => a.name)).toEqual(['diff.patch'])
-  })
-
-  it('does not double-place a slot already recorded on an item', () => {
-    const host = legacy(flowItem('a', 'r1'), [art('b1')])
-    const t = { items: [host] as Item[], artifacts: [art('b1')] }
-    migrateArtifactsToAttachments(t, new Set(['b1']))
-    expect(host.attachments).toHaveLength(1)
-  })
-
-  it('keeps attachments the item already carried', () => {
-    const host = legacy(flowItem('a', 'r1'), [art('b1')])
-    host.attachments = [{ id: 'existing', name: 'in.txt', mime: 'text/plain', size: 1 }]
-    const t = { items: [host] as Item[], artifacts: [art('b1')] }
-    migrateArtifactsToAttachments(t, new Set(['b1', 'existing']))
-    expect(host.attachments!.map((a) => a.id)).toEqual(['existing', 'b1'])
-  })
-
-  it('drops an orphan slot with no flow item to host it', () => {
-    const t = { items: [userItem('hi', AT)] as Item[], artifacts: [art('b1')] }
-    const counts = migrateArtifactsToAttachments(t, new Set(['b1']))
-    expect(counts.surfaced).toBe(0)
-    expect(t.artifacts).toBeUndefined()
-  })
-
-  it('is idempotent: a converted record needs no further work', () => {
-    const host = legacy(flowItem('a', 'r1'), [art('b1')])
-    const t = { items: [host] as Item[], artifacts: [art('b1')] }
-    expect(hasArtifactRecords(t)).toBe(true)
-    migrateArtifactsToAttachments(t, new Set(['b1']))
-    expect(hasArtifactRecords(t)).toBe(false)
-    // Re-running would add nothing even if it were called again.
-    expect(migrateArtifactsToAttachments(t, new Set(['b1']))).toEqual({
-      moved: 0,
-      dropped: 0,
-      surfaced: 0,
-    })
-    expect(host.attachments).toHaveLength(1)
   })
 })
 
