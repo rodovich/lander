@@ -1014,6 +1014,18 @@ export function recordStatusTransition(
   withdrawOpenAsks(task)
 }
 
+// Set a task riding for work delivered at `at`, recording any crossing out of
+// wedged or landed a millisecond earlier so the timeline shows it ahead of the
+// message that caused it.
+export function reviveRiding(
+  task: Parameters<typeof recordStatusTransition>[0] & { updatedAt?: string },
+  at: string,
+): void {
+  recordStatusTransition(task, 'riding', new Date(Date.parse(at) - 1).toISOString())
+  task.status = 'riding'
+  task.updatedAt = at
+}
+
 // A task's provider thread state (its resumable session id and the recorded
 // per-turn context baseline) now lives inside `flowState`, alongside whatever
 // else a flow persists — thread identity is just the first thing every driver
@@ -1162,15 +1174,13 @@ export function applyRelaunch(
   at: string,
   { repeat, flow, reason }: { repeat?: RepeatSpec; flow?: string; reason?: string } = {},
 ): void {
-  recordStatusTransition(task, 'riding', new Date(Date.parse(at) - 1).toISOString())
+  reviveRiding(task, at)
   const divider = sealForRelaunch(task, at, flow)
   if (reason) divider.reason = reason
   queueEventPrompt(task, divider, message, at, {
     task: task.id,
     via: 'relaunch',
   })
-  task.status = 'riding'
-  task.updatedAt = at
   delete task.retry
   // A repeating relaunch (`--interval`) arms its next occurrence off this
   // (immediate) delivery; each later occurrence re-arms itself in applyDueMessages
@@ -1487,15 +1497,8 @@ export function applyRetryRecovery(
       { eventKind: 'scheduled', title: task.title, scheduledFor: resetsAt },
       now,
     )
-  } else {
-    recordStatusTransition(
-      task,
-      'riding',
-      new Date(Date.parse(now) - 1).toISOString(),
-    )
-    task.status = 'riding'
-  }
-  task.updatedAt = now
+    task.updatedAt = now
+  } else reviveRiding(task, now)
   delete task.retry
 }
 

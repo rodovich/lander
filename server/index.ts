@@ -67,6 +67,7 @@ import {
   taskSummary,
   taskFlow,
   recordStatusTransition,
+  reviveRiding,
   recordAttachmentOnMessage,
   turnAttachments,
   deliverQueuedBatch,
@@ -1176,9 +1177,7 @@ async function launchTask(
     // the /retry handler), so record the un-wedge a hair ahead of the launch —
     // it surfaces in the timeline before the queued recovery prompt that the
     // wakeup is about to drive. A no-op for a merely-waiting scheduled task.
-    recordStatusTransition(t, 'riding', new Date(Date.parse(at) - 1).toISOString())
-    t.status = 'riding'
-    t.updatedAt = at
+    reviveRiding(t, at)
     // The human's Launch button fired no trigger: it is the human telling the task
     // to proceed, in their own voice.
     if (prompted && trigger.kind !== 'manual') {
@@ -1246,16 +1245,12 @@ async function deliverScheduledMessages(
     if (rest.length) t.scheduledMessages = rest
     else delete t.scheduledMessages
     const at = new Date().toISOString()
-    // Delivery revives a wedged/landed recipient, same as a live send; record
-    // the transition a hair ahead of the messages so the timeline orders right.
-    recordStatusTransition(t, 'riding', new Date(Date.parse(at) - 1).toISOString())
+    reviveRiding(t, at)
     // Append (and queue) the due messages. If any is a relaunch, applyDueMessages
     // seals the session and records the divider before appending, so the
     // delivering turn mints a fresh assistant session — the deferred analog of
     // the immediate /relaunch endpoint.
     applyDueMessages(t, due, at)
-    t.status = 'riding'
-    t.updatedAt = at
     drive = true
   }, () => {
     if (drive) claimed = claimTaskRun(project, id)
@@ -1523,17 +1518,13 @@ async function wakeNotified(
     // Treated as a message from another task (POST /messages carries the
     // reasoning). A notified task has always run, so only its time can go.
     if (!hasOwnScheduledRide(t)) delete t.scheduledFor
-    // Revives a wedged target, same as any delivered message, and records the
-    // crossing a hair ahead so the timeline orders right.
-    recordStatusTransition(t, 'riding', new Date(Date.parse(at) - 1).toISOString())
+    reviveRiding(t, at)
     const event = pushEventItem(t, { eventKind: 'notified', title: t.title }, at)
     queueEventPrompt(t, event, notice.text, at, { lander: 'answer' }, notice.attachments)
     // Seen is a high-water mark, so an unread earlier ride holds it back, and
     // this answer is repeated when that ride is delivered.
     if (answer && seen >= answer.previousEndedAt)
       markChildrenSeen(t, { [answer.child]: answer.endedAt })
-    t.status = 'riding'
-    t.updatedAt = at
     drive = true
   }, () => {
     if (drive) claimed = claimTaskRun(project, to)
@@ -3562,10 +3553,7 @@ app.post('/api/:project/tasks/:id/messages', async (c) => {
     await mutateTask(file, (t) => {
       targetTitle = t.title
       const ownRide = hasOwnScheduledRide(t)
-      // Sending revives a wedged or landed (terminal) task — record the
-      // "un-wedged"/"un-landed" transition a hair before the message's own
-      // timestamp so the timeline shows it ahead of the message that caused it.
-      recordStatusTransition(t, 'riding', new Date(Date.parse(now) - 1).toISOString())
+      reviveRiding(t, now)
       // A time that holds back queued work goes whoever sent the message: the
       // message does that work now, and the time would only ride it again (a
       // deferred launch would launch twice). Nothing is lost, so the woken turn
@@ -3590,11 +3578,7 @@ app.post('/api/:project/tasks/:id/messages', async (c) => {
         ...(from ? { from } : {}),
         notify,
       })
-      t.updatedAt = now
-      // Queue the prompt for the session and go "riding". driveTask clears it to
-      // "paced" once the queue drains.
       t.queued = [...(t.queued ?? []), attributedPrompt({ text: message, from })]
-      t.status = 'riding'
       // A fresh message is the user's new intent; drop any pending retry so its
       // button doesn't linger over the revived conversation.
       delete t.retry
@@ -3744,7 +3728,6 @@ app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
     const text = typeof body.text === 'string' ? body.text : undefined
 
     const now = new Date().toISOString()
-    const before = new Date(Date.parse(now) - 1).toISOString()
     let fail: { error: string; status: 404 | 409 | 400 } | undefined
     let defer = false
     let claimed = false
@@ -3801,11 +3784,8 @@ app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
           { eventKind: 'scheduled', title: t.title, scheduledFor: scheduleAt },
           now,
         )
-      } else {
-        recordStatusTransition(t, 'riding', before)
-        t.status = 'riding'
-      }
-      t.updatedAt = now
+        t.updatedAt = now
+      } else reviveRiding(t, now)
     }, () => {
       if (!fail && !defer) claimed = claimTaskRun(project, id)
     })
