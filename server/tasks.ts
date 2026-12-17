@@ -4,7 +4,6 @@
 // accessors. Typed structurally so they can be unit-tested without the full
 // server Task type (index.ts passes its Task, which satisfies these shapes).
 
-import path from 'node:path'
 import type { RecoveryReason, Step, Usage } from '../shared/stream'
 import type { Attachment } from './attachments'
 import type { CheckoutHints, RevivedMarker, ScheduledRide } from './protocol'
