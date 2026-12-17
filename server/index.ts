@@ -544,6 +544,7 @@ async function ensureTitle(
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // Wait (up to timeoutMs) for a daemon serving this project's slug to be
 // connected. Normally already true — dev launches the daemon with the server —
@@ -1108,10 +1109,7 @@ export async function releaseCheckoutIfAtRest(slug: string, id: string): Promise
       return
     sendToDaemon({ type: 'release-checkout', project: slug, taskId: id })
   } catch (e) {
-    console.warn(
-      `release-checkout for ${slug}/${id} failed:`,
-      e instanceof Error ? e.message : String(e),
-    )
+    console.warn(`release-checkout for ${slug}/${id} failed:`, errorMessage(e))
   }
 }
 
@@ -1131,10 +1129,7 @@ async function recordCleanupFailure(slug: string, id: string, error: string): Pr
       pushEventItem(t, { eventKind: 'cleanup-failed', reason: error }, new Date().toISOString())
     })
   } catch (e) {
-    console.warn(
-      `could not record the failed cleanup for ${slug}/${id}:`,
-      e instanceof Error ? e.message : String(e),
-    )
+    console.warn(`could not record the failed cleanup for ${slug}/${id}:`, errorMessage(e))
   }
 }
 
@@ -1458,10 +1453,7 @@ async function endManagedTasks(project: Project, id: string): Promise<void> {
       void releaseCheckoutIfAtRest(project.slug, child)
     }
   } catch (e) {
-    console.warn(
-      `ending the managed tasks of ${project.slug}/${id} failed:`,
-      e instanceof Error ? e.message : String(e),
-    )
+    console.warn(`ending the managed tasks of ${project.slug}/${id} failed:`, errorMessage(e))
   }
 }
 
@@ -1854,7 +1846,52 @@ async function recordPrincipalTaskAction(
   )
 }
 
-export const app = new Hono<{ Variables: { principal: Principal } }>()
+type AppEnv = { Variables: { principal: Principal } }
+export const app = new Hono<AppEnv>()
+
+app.onError((e, c) => {
+  if (e instanceof AttachmentTooLargeError) return c.json({ error: e.message }, 413)
+  console.error(e)
+  return c.json({ error: errorMessage(e) }, 500)
+})
+
+// A route's path and handler, to spread into app.get/post/patch. Taking the path
+// here types the handler's params from it.
+type Route<P extends string> = [P, (c: Context<AppEnv, P>) => Reply]
+type Reply = Response | Promise<Response>
+
+// A segment the wrapper's path pattern guarantees, which Hono's param typing
+// can't see through a generic path type.
+const segment = (c: Context<AppEnv>, name: 'project' | 'id') => c.req.param(name) ?? ''
+
+function projectRoute<P extends `/api/:project/${string}`>(
+  pattern: P,
+  handler: (c: Context<AppEnv, P>, project: Project) => Reply,
+): Route<P> {
+  return [
+    pattern,
+    (c) => {
+      const project = PROJECT_BY_SLUG.get(segment(c as Context<AppEnv>, 'project'))
+      if (!project) return c.json({ error: 'unknown project' }, 404)
+      return handler(c, project)
+    },
+  ]
+}
+
+// Whether the task exists is the handler's to decide.
+function taskRoute<P extends `/api/:project/tasks/:id${string}`>(
+  pattern: P,
+  handler: (
+    c: Context<AppEnv, P>,
+    task: { project: Project; id: string; file: string },
+  ) => Reply,
+): Route<P> {
+  return projectRoute(pattern, (c, project) => {
+    const id = segment(c as Context<AppEnv>, 'id')
+    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
+    return handler(c, { project, id, file: path.join(project.dataDir, `${id}.json`) })
+  })
+}
 
 // Times every request; writes nothing until the boot block below gives it a
 // file, so tests importing `app` leave no log behind.
@@ -1886,103 +1923,83 @@ app.get('/api/projects', (c) =>
 )
 
 app.get('/api/task-links', async (c) => {
-  try {
-    const snapshot = await taskLinkIndex.snapshot()
-    c.header('ETag', snapshot.etag)
-    c.header('Cache-Control', 'no-cache')
-    if (etagMatches(c.req.header('if-none-match'), snapshot.etag))
-      return c.body(null, 304)
-    return c.json({ links: snapshot.links })
-  } catch (error) {
-    return c.json({ error: error instanceof Error ? error.message : String(error) }, 500)
-  }
+  const snapshot = await taskLinkIndex.snapshot()
+  c.header('ETag', snapshot.etag)
+  c.header('Cache-Control', 'no-cache')
+  if (etagMatches(c.req.header('if-none-match'), snapshot.etag))
+    return c.body(null, 304)
+  return c.json({ links: snapshot.links })
 })
 
 // The stats dashboard's facts across every configured project, each tagged with
 // its project's slug so the client can narrow to one without a refetch.
-app.get('/api/stats', async (c) => {
-  try {
-    return c.json(await readStats(PROJECTS))
-  } catch (error) {
-    return c.json({ error: error instanceof Error ? error.message : String(error) }, 500)
-  }
-})
+app.get('/api/stats', async (c) => c.json(await readStats(PROJECTS)))
 
-app.get('/api/:project/tasks', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    // By default only active tasks are listed; `?archived=1` lists only the
-    // archived ones instead, each tagged so the UI can mark the row and offer
-    // Restore.
-    // Flow status telemetry rides along with every tasks poll so the client never
-    // has to decide when it's stale (the producing adapter refreshes and pushes it
-    // — decision 6). It's global, not per-project — the same { agent: items } map
-    // on every project's response.
-    const telemetry = Object.fromEntries(telemetryCache)
-    // So do the project's flows, for the same reason: a daemon's announcement
-    // changes the picker options and grant capabilities without changing any task.
-    const flows = flowRegistry(project.slug)
-    // `?view=summary` serves each task without its conversation (see
-    // taskSummary). Opt-in: with no param the response is what it always was,
-    // so the running client and any third-party caller are unaffected.
-    const summary = c.req.query('view') === 'summary'
-    const archived = c.req.query('archived') === '1'
-    const pool = archived ? project.archiveDir : project.dataDir
-    const tag = <T extends object>(t: T) => (archived ? { ...t, archived: true } : t)
-    // `?q=` searches each listed task's conversation, so a caller that lists
-    // summaries can still find tasks by what was said in them.
-    // `?expand=<id>:<n>,…` sets how many matches a task lists, in place of the
-    // default.
-    const query = (c.req.query('q') ?? '').trim().toLowerCase()
-    const limits = new Map(
-      (c.req.query('expand') ?? '').split(',').flatMap((pair) => {
-        const [id, n] = pair.split(':')
-        const limit = Number(n)
-        return Number.isInteger(limit) && limit > 0 ? [[id, limit] as const] : []
-      }),
+app.get(...projectRoute('/api/:project/tasks', async (c, project) => {
+  // By default only active tasks are listed; `?archived=1` lists only the
+  // archived ones instead, each tagged so the UI can mark the row and offer
+  // Restore.
+  // Flow status telemetry rides along with every tasks poll so the client never
+  // has to decide when it's stale (the producing adapter refreshes and pushes it
+  // — decision 6). It's global, not per-project — the same { agent: items } map
+  // on every project's response.
+  const telemetry = Object.fromEntries(telemetryCache)
+  // So do the project's flows, for the same reason: a daemon's announcement
+  // changes the picker options and grant capabilities without changing any task.
+  const flows = flowRegistry(project.slug)
+  // `?view=summary` serves each task without its conversation (see
+  // taskSummary). Opt-in: with no param the response is what it always was,
+  // so the running client and any third-party caller are unaffected.
+  const summary = c.req.query('view') === 'summary'
+  const archived = c.req.query('archived') === '1'
+  const pool = archived ? project.archiveDir : project.dataDir
+  const tag = <T extends object>(t: T) => (archived ? { ...t, archived: true } : t)
+  // `?q=` searches each listed task's conversation, so a caller that lists
+  // summaries can still find tasks by what was said in them.
+  // `?expand=<id>:<n>,…` sets how many matches a task lists, in place of the
+  // default.
+  const query = (c.req.query('q') ?? '').trim().toLowerCase()
+  const limits = new Map(
+    (c.req.query('expand') ?? '').split(',').flatMap((pair) => {
+      const [id, n] = pair.split(':')
+      const limit = Number(n)
+      return Number.isInteger(limit) && limit > 0 ? [[id, limit] as const] : []
+    }),
+  )
+  let tasks: object[]
+  let indexed: { id: string; index: ConversationIndex }[]
+  if (summary) {
+    const listed = (await readListed(pool)).flatMap(({ id, value }) =>
+      value ? [{ id, ...value }] : [],
     )
-    let tasks: object[]
-    let indexed: { id: string; index: ConversationIndex }[]
-    if (summary) {
-      const listed = (await readListed(pool)).flatMap(({ id, value }) =>
-        value ? [{ id, ...value }] : [],
-      )
-      tasks = listed.map(({ summary: s }) => tag(s)).sort(newestFirst)
-      indexed = listed
-    } else {
-      const full = await readTasks(pool)
-      tasks = full.map((t) => publicTask(tag(t)))
-      indexed = query ? full.map((t) => ({ id: t.id, index: conversationIndex(t) })) : []
-    }
-    return c.json({
-      tasks,
-      apps: tasksWithApps.get(project.slug) ?? [],
-      telemetry,
-      flows,
-      ...(query
-        ? {
-            search: {
-              query,
-              matches: searchTasks(indexed, query, limits),
-            } satisfies TaskSearch,
-          }
-        : {}),
-    })
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
+    tasks = listed.map(({ summary: s }) => tag(s)).sort(newestFirst)
+    indexed = listed
+  } else {
+    const full = await readTasks(pool)
+    tasks = full.map((t) => publicTask(tag(t)))
+    indexed = query ? full.map((t) => ({ id: t.id, index: conversationIndex(t) })) : []
   }
-})
+  return c.json({
+    tasks,
+    apps: tasksWithApps.get(project.slug) ?? [],
+    telemetry,
+    flows,
+    ...(query
+      ? {
+          search: {
+            query,
+            matches: searchTasks(indexed, query, limits),
+          } satisfies TaskSearch,
+        }
+      : {}),
+  })
+}))
 
 // A single task by id (for `lander view`). Same public shape as the list, plus,
 // with `?conversation=folded|expanded`, the conversation as plain text
 // (conversationText) — rendered here so the dependency-free CLI folds turns with
 // the same code the UI does.
-app.get('/api/:project/tasks/:id', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  const id = c.req.param('id')
-  if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
+app.get(...taskRoute('/api/:project/tasks/:id', async (c, { project, id }) => {
   const conversation = c.req.query('conversation')
   const respond = (task: Task) =>
     c.json({
@@ -2011,7 +2028,7 @@ app.get('/api/:project/tasks/:id', async (c) => {
   if (viewed?.managed)
     await recordParentView(project, viewed, await resolvePrincipal(c.req))
   return response
-})
+}))
 
 // A parent's view counts as reading every ride of the child that had ended by
 // then, whatever part of it the caller went on to print.
@@ -2033,11 +2050,9 @@ async function recordParentView(
 // serves the unrelated user command-flow scripts for the `lander flow` CLI. The
 // two notions of "flow" converge in step 6; the different segment count keeps
 // them from colliding until then.
-app.get('/api/:project/flows', (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
+app.get(...projectRoute('/api/:project/flows', async (c, project) => {
   return c.json({ flows: flowRegistry(project.slug) })
-})
+}))
 
 app.get('/api/watchers', async (c) => {
   const { enabled } = await readWatchersStore(WATCHERS_FILE)
@@ -2068,9 +2083,7 @@ const FLOW_NAME = /^[\w-]+$/
 // Resolve a flow script's path for the `lander flow` CLI to import and run. The
 // server only locates the file (keeping it the source of truth for where flows
 // live); execution happens in the CLI, which shares this filesystem.
-app.get('/api/:project/flows/:name', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
+app.get(...projectRoute('/api/:project/flows/:name', async (c, project) => {
   const name = c.req.param('name')
   if (!FLOW_NAME.test(name)) return c.json({ error: 'invalid flow name' }, 400)
   const file = path.join(project.flowsDir, `${name}.js`)
@@ -2080,7 +2093,7 @@ app.get('/api/:project/flows/:name', async (c) => {
   } catch {
     return c.json({ error: `unknown flow: ${name}` }, 404)
   }
-})
+}))
 
 // Both upload routes take one file per request as the raw body, typed by its
 // content-type and named by the `name` query parameter, so it streams to disk.
@@ -2101,17 +2114,9 @@ async function saveUpload(c: Context, project: Project): Promise<Attachment> {
 // human (UI token) or an authenticated task — so an anon request can't fill the
 // store. A follow-up POST /tasks or /messages carries the returned ids to
 // associate them with a message.
-app.post('/api/:project/attachments', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    return c.json({ attachment: await saveUpload(c, project) }, 201)
-  } catch (e) {
-    if (e instanceof AttachmentTooLargeError)
-      return c.json({ error: e.message }, 413)
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
-  }
-})
+app.post(...projectRoute('/api/:project/attachments', async (c, project) =>
+  c.json({ attachment: await saveUpload(c, project) }, 201),
+))
 
 // Stream an attachment's bytes from the durable store. Serves both the browser
 // (thumbnails/downloads, UI token) and the daemon, which fetches here to
@@ -2119,9 +2124,7 @@ app.post('/api/:project/attachments', async (c) => {
 // LANDER_TOKEN). Only an identified caller may read; the store isn't scoped
 // per-task, so any task in the project may fetch any of its attachments — fine
 // under the same-project trust model.
-app.get('/api/:project/attachments/:id', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
+app.get(...projectRoute('/api/:project/attachments/:id', async (c, project) => {
   const principal = await resolvePrincipal(c.req)
   if (principal.kind === 'anon')
     return c.json({ error: 'not authorized' }, 403)
@@ -2134,7 +2137,7 @@ app.get('/api/:project/attachments/:id', async (c) => {
     'content-type': meta.mime,
     'content-length': String(meta.size),
   })
-})
+}))
 
 // Attach a file a task produced to the turn that produced it.
 //
@@ -2143,40 +2146,29 @@ app.get('/api/:project/attachments/:id', async (c) => {
 // turn is a claim about what T produced, so only T itself (or the human) may post
 // here. Reads need no route of their own — the ref carries a blob id, which the
 // project-scoped download already serves.
-app.post('/api/:project/tasks/:id/attachments', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const file = path.join(project.dataDir, `${id}.json`)
-    if (!(await readTask(project.dataDir, id)))
-      return c.json({ error: await noSuchTask(project, id) }, 404)
+app.post(...taskRoute('/api/:project/tasks/:id/attachments', async (c, { project, id, file }) => {
+  if (!(await readTask(project.dataDir, id)))
+    return c.json({ error: await noSuchTask(project, id) }, 404)
 
-    const principal = c.get('principal')
-    if (principal.kind !== 'ui' && !isSelfPrincipal(principal, project, id))
-      return c.json(
-        { error: 'only the task itself may attach its own output' },
-        403,
-      )
+  const principal = c.get('principal')
+  if (principal.kind !== 'ui' && !isSelfPrincipal(principal, project, id))
+    return c.json(
+      { error: 'only the task itself may attach its own output' },
+      403,
+    )
 
-    const blob = await saveUpload(c, project)
+  const blob = await saveUpload(c, project)
 
-    const now = new Date().toISOString()
-    let hosted = false
-    await mutateTask(file, (t) => {
-      hosted = recordAttachmentOnMessage(t, blob, now) !== undefined
-      t.updatedAt = now
-    })
-    // Not an error when unhosted: the blob is saved and fetchable by id, so this
-    // reports only that no turn will render it.
-    return c.json({ attachment: blob, hosted }, 201)
-  } catch (e) {
-    if (e instanceof AttachmentTooLargeError)
-      return c.json({ error: e.message }, 413)
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
-  }
-})
+  const now = new Date().toISOString()
+  let hosted = false
+  await mutateTask(file, (t) => {
+    hosted = recordAttachmentOnMessage(t, blob, now) !== undefined
+    t.updatedAt = now
+  })
+  // Not an error when unhosted: the blob is saved and fetchable by id, so this
+  // reports only that no turn will render it.
+  return c.json({ attachment: blob, hosted }, 201)
+}))
 
 // Resolve a requested wakeup time from either `date` (any date/time the server
 // can parse) or `wait` (minutes from now). The two are mutually exclusive. Used
@@ -2419,394 +2411,370 @@ function resolveNewTaskFlow(
   return { flow: name }
 }
 
-app.post('/api/:project/tasks', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const body = await c.req.json<{
-      title?: unknown
-      message?: unknown
-      date?: unknown
-      time?: unknown
-      after?: unknown
-      managed?: unknown
-      worktree?: unknown
-      flow?: unknown
-      flowConfig?: unknown
-      attachments?: unknown
-    }>()
-    const title = typeof body.title === 'string' ? body.title.trim() : ''
-    const message = typeof body.message === 'string' ? body.message : ''
+app.post(...projectRoute('/api/:project/tasks', async (c, project) => {
+  const body = await c.req.json<{
+    title?: unknown
+    message?: unknown
+    date?: unknown
+    time?: unknown
+    after?: unknown
+    managed?: unknown
+    worktree?: unknown
+    flow?: unknown
+    flowConfig?: unknown
+    attachments?: unknown
+  }>()
+  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  const message = typeof body.message === 'string' ? body.message : ''
 
-    // Identify the caller once: it gates cross-project launches below and, when
-    // a task spawned this one, is recorded as the spawner and message sender.
-    const principal = c.get('principal')
+  // Identify the caller once: it gates cross-project launches below and, when
+  // a task spawned this one, is recorded as the spawner and message sender.
+  const principal = c.get('principal')
 
-    if (principal.kind === 'task' && principal.slug !== project.slug)
-      return c.json(
-        { error: 'a task may only launch tasks in its own project' },
-        403,
-      )
-
-    const parent = principal.kind === 'task' ? principal.task : undefined
-    const flowResolution = resolveNewTaskFlow(
-      project.slug,
-      body.flow ?? (parent ? taskFlow(parent) : undefined),
+  if (principal.kind === 'task' && principal.slug !== project.slug)
+    return c.json(
+      { error: 'a task may only launch tasks in its own project' },
+      403,
     )
-    if ('error' in flowResolution)
-      return c.json({ error: flowResolution.error }, 400)
-    const flow = flowResolution.flow
 
-    const flowConfig = validateFlowConfig(body.flowConfig)
-    if ('error' in flowConfig) return c.json({ error: flowConfig.error }, 400)
-    if (!title && !message.trim())
-      return c.json({ error: 'title or message is required' }, 400)
-    if (title.length > TITLE_MAX_CHARS)
-      return c.json({ error: titleTooLong }, 400)
+  const parent = principal.kind === 'task' ? principal.task : undefined
+  const flowResolution = resolveNewTaskFlow(
+    project.slug,
+    body.flow ?? (parent ? taskFlow(parent) : undefined),
+  )
+  if ('error' in flowResolution)
+    return c.json({ error: flowResolution.error }, 400)
+  const flow = flowResolution.flow
 
-    // A scheduled/awaiting task is created paced and launched later by the
-    // scheduler. Resolve the launch triggers up front so a bad value fails loudly
-    // rather than silently creating a task that never runs. The two combine: the
-    // task launches on whichever fires first.
-    const sched = resolveSchedule(body)
-    if ('error' in sched) return c.json({ error: sched.error }, 400)
-    const scheduledFor = sched.scheduledFor ?? undefined
-    const awaited = await resolveAfter(project, body.after)
-    if ('error' in awaited) return c.json({ error: awaited.error }, 400)
-    const waitingFor = awaited.waitFor.length ? awaited.waitFor : undefined
-    // Resolve any attachment refs up front so an unknown id fails the request
-    // rather than creating a task whose opening message points at nothing.
-    const attached = await resolveAttachments(project, body.attachments)
-    if ('error' in attached) return c.json({ error: attached.error }, 400)
-    const attachments = attached.attachments.length
-      ? attached.attachments
+  const flowConfig = validateFlowConfig(body.flowConfig)
+  if ('error' in flowConfig) return c.json({ error: flowConfig.error }, 400)
+  if (!title && !message.trim())
+    return c.json({ error: 'title or message is required' }, 400)
+  if (title.length > TITLE_MAX_CHARS)
+    return c.json({ error: titleTooLong }, 400)
+
+  // A scheduled/awaiting task is created paced and launched later by the
+  // scheduler. Resolve the launch triggers up front so a bad value fails loudly
+  // rather than silently creating a task that never runs. The two combine: the
+  // task launches on whichever fires first.
+  const sched = resolveSchedule(body)
+  if ('error' in sched) return c.json({ error: sched.error }, 400)
+  const scheduledFor = sched.scheduledFor ?? undefined
+  const awaited = await resolveAfter(project, body.after)
+  if ('error' in awaited) return c.json({ error: awaited.error }, 400)
+  const waitingFor = awaited.waitFor.length ? awaited.waitFor : undefined
+  // Resolve any attachment refs up front so an unknown id fails the request
+  // rather than creating a task whose opening message points at nothing.
+  const attached = await resolveAttachments(project, body.attachments)
+  if ('error' in attached) return c.json({ error: attached.error }, 400)
+  const attachments = attached.attachments.length
+    ? attached.attachments
+    : undefined
+  // Only defer when there's actually a message to run later; a deferred task
+  // with nothing to do would just sit idle forever.
+  const deferred =
+    (scheduledFor !== undefined || waitingFor !== undefined) &&
+    message.trim() !== ''
+
+  // When a task spawns this one, the opening message records the spawner as its
+  // sender, and the agent reads it named ahead of the words (attributedPrompt).
+  const from =
+    principal.kind === 'task'
+      ? { task: principal.id, via: 'launch' as const }
       : undefined
-    // Only defer when there's actually a message to run later; a deferred task
-    // with nothing to do would just sit idle forever.
-    const deferred =
-      (scheduledFor !== undefined || waitingFor !== undefined) &&
-      message.trim() !== ''
 
-    // When a task spawns this one, the opening message records the spawner as its
-    // sender, and the agent reads it named ahead of the words (attributedPrompt).
-    const from =
-      principal.kind === 'task'
-        ? { task: principal.id, via: 'launch' as const }
-        : undefined
-
-    // Title is optional; when omitted, show a "…" placeholder and have haiku
-    // name the task in the background so creation never blocks on it.
-    const id = newTaskId()
-    const now = new Date().toISOString()
-    // The creation event's snapshot of any awaited tasks (for links), computed
-    // before we build the record (the readTask calls are async).
-    const createdAwaiting =
-      deferred && waitingFor
-        ? await describeAwaited(project, waitingFor)
-        : undefined
-    const task: Task = {
-      id,
-      flow,
-      ...(flowConfig.config ? { flowConfig: flowConfig.config } : {}),
-      title: title || '…',
-      // An unnamed task is born needing a name, so the flag that drives the retry
-      // is written with the record rather than when generation fails. The naming
-      // child belongs to this process (see title.ts) and takes seconds to answer;
-      // a `server/**` edit restarting us inside that window orphans it, and a flag
-      // written only in ensureTitle's failure branch would never be written at
-      // all — leaving a task called "…" with nothing left to name it.
-      ...(title ? {} : { titlePending: true }),
-      // Stored status is the collapsed vocabulary (`riding | wedged | landed`). A
-      // deferred task stores `riding` with no open ride, so publicTask serves it
-      // as `paced` (decorated with scheduledFor) until the scheduler launches
-      // it; an immediate task rides while the agent works the opening message; a
-      // task with no message is `wedged` — it needs the user to supply a first
-      // prompt.
-      status: message.trim() || deferred ? 'riding' : 'wedged',
-      createdAt: now,
-      updatedAt: now,
-      // Read as of creation: the opening message (and launch event) are the
-      // creator's own, so they don't warrant an unseen dot. Anything that lands
-      // afterwards — the assistant reply, lifecycle events — is newer than this and
-      // shows as unread until viewed.
-      readThrough: now,
-      // Provenance: when another task spawned this one, remember which, so it can
-      // later land what it launched (see the PATCH land gate). A UI-started task
-      // has no spawner.
-      ...(principal.kind === 'task'
-        ? {
-            spawnedBy: principal.id,
-            spawnedByProject: principal.slug,
-            ...(body.managed === true ? { managed: true as const } : {}),
-            ...(body.managed === true && body.worktree !== true
-              ? { worktreeOf: principal.task.worktreeOf ?? principal.id }
-              : {}),
-          }
-        : {}),
-      // Authenticates this task's own callbacks (see Task.token).
-      token: randomUUID(),
-      // A fresh record is born at the current shape.
-      shape: 2,
-      items: [],
-      // The opening message rides the same queue as follow-ups; driveTask drains
-      // it (immediately, or when the scheduler launches a deferred task). It stays
-      // as a user item in the log above for display.
-      queued: message.trim() ? [attributedPrompt({ text: message, from })] : [],
-      // Both triggers persist when deferred; the scheduler fires on whichever
-      // comes first. Omitted entirely on an immediate task.
-      ...(deferred && scheduledFor ? { scheduledFor } : {}),
-      ...(deferred && waitingFor ? { waitingFor } : {}),
-    }
-    // The creation event, a hair before the opening message so the timeline shows
-    // it ahead of that message. A task awaiting other tasks gets an "awaiting"
-    // event (carrying them, for links) even with a time fallback — the condition is
-    // what's shown; a purely time-deferred task gets "scheduled"; an immediate task
-    // gets "launched" (the matching launch is re-recorded when it runs).
-    pushEventItem(
-      task,
-      {
-        eventKind: !deferred ? 'launched' : waitingFor ? 'awaiting' : 'scheduled',
-        ...(title ? { title } : {}),
-        ...(createdAwaiting
-          ? { awaiting: createdAwaiting }
-          : deferred && scheduledFor
-            ? { scheduledFor }
-            : {}),
-      },
-      new Date(Date.parse(now) - 1).toISOString(),
-    )
-    pushUserItem(task, message, now, {
-      ...(attachments ? { attachments } : {}),
-      ...(from ? { from } : {}),
-    })
-
-    let creationClaimed = false
-    await mkdir(project.dataDir, { recursive: true })
-    await withMutationLock(taskKey(project.slug, id), async () => {
-      await writeTask(path.join(project.dataDir, `${id}.json`), task)
-      if (message.trim() && !deferred)
-        creationClaimed = claimTaskRun(project, id)
-    })
-
-    // Fire-and-forget the title generation; the UI polls and picks it up. If it
-    // fails, ensureTitle flags the task so the next wakeup retries.
-    if (!title) void ensureTitle(project, id, message).catch(() => {})
-
-    // Kick off the turn (driveTask hands it to the daemon); reply is appended
-    // when it finishes. A deferred task waits for the scheduler instead.
-    if (creationClaimed) void driveClaimedTask(project, id)
-
-    // The target exists and any immediate drive has been claimed. Record the
-    // task principal's successful launch intent on the actor.
-    const trigger = deferred && waitingFor
+  // Title is optional; when omitted, show a "…" placeholder and have haiku
+  // name the task in the background so creation never blocks on it.
+  const id = newTaskId()
+  const now = new Date().toISOString()
+  // The creation event's snapshot of any awaited tasks (for links), computed
+  // before we build the record (the readTask calls are async).
+  const createdAwaiting =
+    deferred && waitingFor
+      ? await describeAwaited(project, waitingFor)
+      : undefined
+  const task: Task = {
+    id,
+    flow,
+    ...(flowConfig.config ? { flowConfig: flowConfig.config } : {}),
+    title: title || '…',
+    // An unnamed task is born needing a name, so the flag that drives the retry
+    // is written with the record rather than when generation fails. The naming
+    // child belongs to this process (see title.ts) and takes seconds to answer;
+    // a `server/**` edit restarting us inside that window orphans it, and a flag
+    // written only in ensureTitle's failure branch would never be written at
+    // all — leaving a task called "…" with nothing left to name it.
+    ...(title ? {} : { titlePending: true }),
+    // Stored status is the collapsed vocabulary (`riding | wedged | landed`). A
+    // deferred task stores `riding` with no open ride, so publicTask serves it
+    // as `paced` (decorated with scheduledFor) until the scheduler launches
+    // it; an immediate task rides while the agent works the opening message; a
+    // task with no message is `wedged` — it needs the user to supply a first
+    // prompt.
+    status: message.trim() || deferred ? 'riding' : 'wedged',
+    createdAt: now,
+    updatedAt: now,
+    // Read as of creation: the opening message (and launch event) are the
+    // creator's own, so they don't warrant an unseen dot. Anything that lands
+    // afterwards — the assistant reply, lifecycle events — is newer than this and
+    // shows as unread until viewed.
+    readThrough: now,
+    // Provenance: when another task spawned this one, remember which, so it can
+    // later land what it launched (see the PATCH land gate). A UI-started task
+    // has no spawner.
+    ...(principal.kind === 'task'
       ? {
-          kind: 'awaiting' as const,
-          tasks: waitingFor.map((waitId) => ({
-            id: waitId,
-            projectSlug: project.slug,
-          })),
-          ...(scheduledFor ? { scheduledFor } : {}),
+          spawnedBy: principal.id,
+          spawnedByProject: principal.slug,
+          ...(body.managed === true ? { managed: true as const } : {}),
+          ...(body.managed === true && body.worktree !== true
+            ? { worktreeOf: principal.task.worktreeOf ?? principal.id }
+            : {}),
         }
-      : deferred && scheduledFor
-        ? { kind: 'scheduled' as const, scheduledFor }
-        : undefined
+      : {}),
+    // Authenticates this task's own callbacks (see Task.token).
+    token: randomUUID(),
+    // A fresh record is born at the current shape.
+    shape: 2,
+    items: [],
+    // The opening message rides the same queue as follow-ups; driveTask drains
+    // it (immediately, or when the scheduler launches a deferred task). It stays
+    // as a user item in the log above for display.
+    queued: message.trim() ? [attributedPrompt({ text: message, from })] : [],
+    // Both triggers persist when deferred; the scheduler fires on whichever
+    // comes first. Omitted entirely on an immediate task.
+    ...(deferred && scheduledFor ? { scheduledFor } : {}),
+    ...(deferred && waitingFor ? { waitingFor } : {}),
+  }
+  // The creation event, a hair before the opening message so the timeline shows
+  // it ahead of that message. A task awaiting other tasks gets an "awaiting"
+  // event (carrying them, for links) even with a time fallback — the condition is
+  // what's shown; a purely time-deferred task gets "scheduled"; an immediate task
+  // gets "launched" (the matching launch is re-recorded when it runs).
+  pushEventItem(
+    task,
+    {
+      eventKind: !deferred ? 'launched' : waitingFor ? 'awaiting' : 'scheduled',
+      ...(title ? { title } : {}),
+      ...(createdAwaiting
+        ? { awaiting: createdAwaiting }
+        : deferred && scheduledFor
+          ? { scheduledFor }
+          : {}),
+    },
+    new Date(Date.parse(now) - 1).toISOString(),
+  )
+  pushUserItem(task, message, now, {
+    ...(attachments ? { attachments } : {}),
+    ...(from ? { from } : {}),
+  })
+
+  let creationClaimed = false
+  await mkdir(project.dataDir, { recursive: true })
+  await withMutationLock(taskKey(project.slug, id), async () => {
+    await writeTask(path.join(project.dataDir, `${id}.json`), task)
+    if (message.trim() && !deferred)
+      creationClaimed = claimTaskRun(project, id)
+  })
+
+  // Fire-and-forget the title generation; the UI polls and picks it up. If it
+  // fails, ensureTitle flags the task so the next wakeup retries.
+  if (!title) void ensureTitle(project, id, message).catch(() => {})
+
+  // Kick off the turn (driveTask hands it to the daemon); reply is appended
+  // when it finishes. A deferred task waits for the scheduler instead.
+  if (creationClaimed) void driveClaimedTask(project, id)
+
+  // The target exists and any immediate drive has been claimed. Record the
+  // task principal's successful launch intent on the actor.
+  const trigger = deferred && waitingFor
+    ? {
+        kind: 'awaiting' as const,
+        tasks: waitingFor.map((waitId) => ({
+          id: waitId,
+          projectSlug: project.slug,
+        })),
+        ...(scheduledFor ? { scheduledFor } : {}),
+      }
+    : deferred && scheduledFor
+      ? { kind: 'scheduled' as const, scheduledFor }
+      : undefined
+  await recordPrincipalTaskAction(
+    principal,
+    project,
+    {
+      action: 'launch',
+      target: {
+        id,
+        projectSlug: project.slug,
+        ...(title ? { title } : {}),
+      },
+      ...(trigger ? { trigger } : {}),
+    },
+    now,
+  )
+
+  return c.json(publicTask(task), 201)
+}))
+
+
+app.patch(...taskRoute('/api/:project/tasks/:id', async (c, { project, id, file }) => {
+  const task = await readTask(project.dataDir, id)
+  if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
+
+  const body = await c.req.json<{
+    title?: unknown
+    status?: unknown
+  }>()
+
+  const principal = c.get('principal')
+
+  if (typeof body.title === 'string' && body.title.trim().length > TITLE_MAX_CHARS)
+    return c.json({ error: titleTooLong }, 400)
+
+  const selfInitiated = isSelfPrincipal(principal, project, id)
+  if (
+    (body.status === 'landed' || body.status === 'paced') &&
+    principal.kind === 'task'
+  ) {
+    if (body.status === 'paced' && selfInitiated)
+      return c.json({ error: 'a task may not pace itself' }, 403)
+    if (!selfInitiated && !(await launchedBy(task, principal))) {
+      const verb = body.status === 'landed' ? 'land' : 'pace'
+      return c.json({ error: `a task may only ${verb} tasks it launched` }, 403)
+    }
+  }
+
+  // A task that launched managed tasks said it would read their results.
+  if (body.status === 'landed' && selfInitiated) {
+    const unsettled = unsettledChildren(id, await readProjectFamily(project))
+    if (unsettled.length)
+      return c.json(
+        {
+          error:
+            `managed tasks you launched are still working or have results you haven't read: ${unsettled.join(', ')}. ` +
+            'End your turn to get their results, or land them first with `lander land <ids>`.',
+        },
+        409,
+      )
+  }
+
+  // Any status change from anyone but the task's own CLI stops an in-flight
+  // run: the run is being pulled out from under the agent — the human
+  // redirecting a wedge or pacing it, or a spawner winding down a child it
+  // launched. A task wedging or landing *itself* is finishing its own turn and
+  // runs on, and the run stays live under the new status until its process
+  // exits, which can be long after the agent's last word when it left
+  // background work for the CLI to wait on. The interrupt fires after the
+  // status write below; the run's reducer folds in the partial reply and
+  // (applyDone only wedges a still-riding task on a non-deliberate exit)
+  // leaves the new status as-is. A pace (`paced`, stored as `riding`) is only
+  // the interrupt: the closed ride is what serves the task back as paced.
+  let runId: string | undefined
+  let paceRefused: string | undefined
+  let changedStatusAt: string | undefined
+  let changedStatusTitle: string | undefined
+
+  // Route the write through mutateTask — a fresh read immediately before the
+  // atomic rename — so it can't clobber the streaming reducer's concurrent
+  // writes. The same reason `ride` does, and load-bearing now that a wedge
+  // can arrive mid-run.
+  await mutateTask(file, (t) => {
+    if (
+      body.status === 'paced' &&
+      principal.kind === 'task' &&
+      (t.status === 'landed' || t.status === 'wedged')
+    ) {
+      paceRefused = t.status
+      return
+    }
+    runId = t.runId
+    if (typeof body.title === 'string' && body.title.trim()) {
+      const next = body.title.trim()
+      // The user named it themselves, so drop any pending retry — their name
+      // stands and shouldn't be overwritten on the next wakeup.
+      delete t.titlePending
+      // A user rename; record it (snapshotting the new name) when it actually
+      // changes the title. The initial generated name goes through setTitle,
+      // which amends the launch event instead — so it never lands here.
+      if (next !== t.title) {
+        pushEventItem(t, { eventKind: 'renamed', title: next }, new Date().toISOString())
+        t.updatedAt = new Date().toISOString()
+      }
+      t.title = next
+    }
+    if (typeof body.status === 'string') {
+      const at = new Date().toISOString()
+      // Normalize to the collapsed stored vocabulary: the UI's Un-wedge and
+      // Un-land actions (and any client) PATCH `paced`, but idle is a derived
+      // presentation of a `riding` task with no open ride, so store `riding`.
+      // publicTask serves `paced` back. wedged/landed store as sent.
+      const next = body.status === 'paced' ? 'riding' : body.status
+      // A manual land/resume supersedes any open ask; a fresh wedge keeps it.
+      // Both fall out of the crossing itself — recordStatusTransition settles
+      // open asks on every crossing but the one into `wedged`.
+      recordStatusTransition(t, next, at)
+      if (next !== t.status) {
+        t.updatedAt = at
+        changedStatusAt = at
+        changedStatusTitle = t.title
+      }
+      t.status = next
+    }
+  })
+
+  if (paceRefused)
+    return c.json({ error: `cannot pace a ${paceRefused} task` }, 409)
+
+  if (changedStatusAt && typeof body.status === 'string') {
+    const sameProjectActor =
+      principal.kind === 'task' && principal.slug === project.slug
     await recordPrincipalTaskAction(
       principal,
       project,
       {
-        action: 'launch',
+        action: 'status',
         target: {
           id,
           projectSlug: project.slug,
-          ...(title ? { title } : {}),
+          ...(sameProjectActor && changedStatusTitle && changedStatusTitle !== '…'
+            ? { title: changedStatusTitle }
+            : {}),
         },
-        ...(trigger ? { trigger } : {}),
+        toStatus: body.status,
       },
-      now,
+      changedStatusAt,
     )
-
-    return c.json(publicTask(task), 201)
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
   }
-})
 
-
-app.patch('/api/:project/tasks/:id', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const file = path.join(project.dataDir, `${id}.json`)
-
-    const task = await readTask(project.dataDir, id)
-    if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-
-    const body = await c.req.json<{
-      title?: unknown
-      status?: unknown
-    }>()
-
-    const principal = c.get('principal')
-
-    if (typeof body.title === 'string' && body.title.trim().length > TITLE_MAX_CHARS)
-      return c.json({ error: titleTooLong }, 400)
-
-    const selfInitiated = isSelfPrincipal(principal, project, id)
-    if (
-      (body.status === 'landed' || body.status === 'paced') &&
-      principal.kind === 'task'
-    ) {
-      if (body.status === 'paced' && selfInitiated)
-        return c.json({ error: 'a task may not pace itself' }, 403)
-      if (!selfInitiated && !(await launchedBy(task, principal))) {
-        const verb = body.status === 'landed' ? 'land' : 'pace'
-        return c.json({ error: `a task may only ${verb} tasks it launched` }, 403)
-      }
-    }
-
-    // A task that launched managed tasks said it would read their results.
-    if (body.status === 'landed' && selfInitiated) {
-      const unsettled = unsettledChildren(id, await readProjectFamily(project))
-      if (unsettled.length)
-        return c.json(
-          {
-            error:
-              `managed tasks you launched are still working or have results you haven't read: ${unsettled.join(', ')}. ` +
-              'End your turn to get their results, or land them first with `lander land <ids>`.',
-          },
-          409,
-        )
-    }
-
-    // Any status change from anyone but the task's own CLI stops an in-flight
-    // run: the run is being pulled out from under the agent — the human
-    // redirecting a wedge or pacing it, or a spawner winding down a child it
-    // launched. A task wedging or landing *itself* is finishing its own turn and
-    // runs on, and the run stays live under the new status until its process
-    // exits, which can be long after the agent's last word when it left
-    // background work for the CLI to wait on. The interrupt fires after the
-    // status write below; the run's reducer folds in the partial reply and
-    // (applyDone only wedges a still-riding task on a non-deliberate exit)
-    // leaves the new status as-is. A pace (`paced`, stored as `riding`) is only
-    // the interrupt: the closed ride is what serves the task back as paced.
-    let runId: string | undefined
-    let paceRefused: string | undefined
-    let changedStatusAt: string | undefined
-    let changedStatusTitle: string | undefined
-
-    // Route the write through mutateTask — a fresh read immediately before the
-    // atomic rename — so it can't clobber the streaming reducer's concurrent
-    // writes. The same reason `ride` does, and load-bearing now that a wedge
-    // can arrive mid-run.
-    await mutateTask(file, (t) => {
-      if (
-        body.status === 'paced' &&
-        principal.kind === 'task' &&
-        (t.status === 'landed' || t.status === 'wedged')
-      ) {
-        paceRefused = t.status
-        return
-      }
-      runId = t.runId
-      if (typeof body.title === 'string' && body.title.trim()) {
-        const next = body.title.trim()
-        // The user named it themselves, so drop any pending retry — their name
-        // stands and shouldn't be overwritten on the next wakeup.
-        delete t.titlePending
-        // A user rename; record it (snapshotting the new name) when it actually
-        // changes the title. The initial generated name goes through setTitle,
-        // which amends the launch event instead — so it never lands here.
-        if (next !== t.title) {
-          pushEventItem(t, { eventKind: 'renamed', title: next }, new Date().toISOString())
-          t.updatedAt = new Date().toISOString()
-        }
-        t.title = next
-      }
-      if (typeof body.status === 'string') {
-        const at = new Date().toISOString()
-        // Normalize to the collapsed stored vocabulary: the UI's Un-wedge and
-        // Un-land actions (and any client) PATCH `paced`, but idle is a derived
-        // presentation of a `riding` task with no open ride, so store `riding`.
-        // publicTask serves `paced` back. wedged/landed store as sent.
-        const next = body.status === 'paced' ? 'riding' : body.status
-        // A manual land/resume supersedes any open ask; a fresh wedge keeps it.
-        // Both fall out of the crossing itself — recordStatusTransition settles
-        // open asks on every crossing but the one into `wedged`.
-        recordStatusTransition(t, next, at)
-        if (next !== t.status) {
-          t.updatedAt = at
-          changedStatusAt = at
-          changedStatusTitle = t.title
-        }
-        t.status = next
-      }
-    })
-
-    if (paceRefused)
-      return c.json({ error: `cannot pace a ${paceRefused} task` }, 409)
-
-    if (changedStatusAt && typeof body.status === 'string') {
-      const sameProjectActor =
-        principal.kind === 'task' && principal.slug === project.slug
-      await recordPrincipalTaskAction(
-        principal,
-        project,
-        {
-          action: 'status',
-          target: {
-            id,
-            projectSlug: project.slug,
-            ...(sameProjectActor && changedStatusTitle && changedStatusTitle !== '…'
-              ? { title: changedStatusTitle }
-              : {}),
-          },
-          toStatus: body.status,
-        },
-        changedStatusAt,
-      )
-    }
-
-    if (typeof body.status === 'string' && !selfInitiated && runId)
-      await interruptRun(project, id, runId)
-    if (changedStatusAt && body.status === 'landed') {
-      void releaseCheckoutIfAtRest(project.slug, id)
-      void endManagedTasks(project, id)
-    }
-
-    const updated = await readTask(project.dataDir, id)
-    return c.json(publicTask(updated ?? task))
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
+  if (typeof body.status === 'string' && !selfInitiated && runId)
+    await interruptRun(project, id, runId)
+  if (changedStatusAt && body.status === 'landed') {
+    void releaseCheckoutIfAtRest(project.slug, id)
+    void endManagedTasks(project, id)
   }
-})
+
+  const updated = await readTask(project.dataDir, id)
+  return c.json(publicTask(updated ?? task))
+}))
 
 // Launch a scheduled task immediately, ahead of its scheduled time (the UI's
 // "launch" button on a scheduled task — paced, or wedged on a deferred
 // session-limit retry). Clears the schedule, records the "launched" event (and
 // the un-wedge, if it was wedged), and drives the queued opening message.
-app.post('/api/:project/tasks/:id/launch', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const principal = c.get('principal')
-    if (principal.kind !== 'ui')
-      return c.json({ error: 'only the browser may launch a scheduled task early' }, 403)
-    const launched = await launchTask(project, id, {
-      kind: 'manual',
-    })
-    if (!launched)
-      return c.json({ error: 'task is not scheduled' }, 409)
-    const task = await readTask(project.dataDir, id)
-    if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-    return c.json(publicTask(task))
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
-  }
-})
+app.post(...taskRoute('/api/:project/tasks/:id/launch', async (c, { project, id }) => {
+  const principal = c.get('principal')
+  if (principal.kind !== 'ui')
+    return c.json({ error: 'only the browser may launch a scheduled task early' }, 403)
+  const launched = await launchTask(project, id, {
+    kind: 'manual',
+  })
+  if (!launched)
+    return c.json({ error: 'task is not scheduled' }, 409)
+  const task = await readTask(project.dataDir, id)
+  if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
+  return c.json(publicTask(task))
+}))
 
 // Schedule a ride so the task rides again when a trigger fires (`lander ride`).
 // Mirrors a deferred `new`: it sets scheduledFor and/or waitingFor and records a
@@ -2824,147 +2792,138 @@ app.post('/api/:project/tasks/:id/launch', async (c) => {
 // never touch status, and record no event (the past `scheduled`/`awaiting`
 // event stands as history of the ride that was scheduled). Idempotent: clearing
 // nothing succeeds and reports `cleared: false`.
-app.post('/api/:project/tasks/:id/ride', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const file = path.join(project.dataDir, `${id}.json`)
-    if (!(await readTask(project.dataDir, id)))
-      return c.json({ error: await noSuchTask(project, id) }, 404)
+app.post(...taskRoute('/api/:project/tasks/:id/ride', async (c, { project, id, file }) => {
+  if (!(await readTask(project.dataDir, id)))
+    return c.json({ error: await noSuchTask(project, id) }, 404)
 
-    const principal = c.get('principal')
-    if (principal.kind !== 'ui' && !isSelfPrincipal(principal, project, id))
+  const principal = c.get('principal')
+  if (principal.kind !== 'ui' && !isSelfPrincipal(principal, project, id))
+    return c.json(
+      { error: 'only the task itself or the browser may change its ride schedule' },
+      403,
+    )
+
+  const body = await c.req.json<{
+    date?: unknown
+    time?: unknown
+    after?: unknown
+    clear?: unknown
+    watch?: unknown
+  }>()
+
+  if (body.clear) {
+    if (
+      body.date != null ||
+      body.time != null ||
+      body.after != null ||
+      body.watch != null
+    )
       return c.json(
-        { error: 'only the task itself or the browser may change its ride schedule' },
-        403,
-      )
-
-    const body = await c.req.json<{
-      date?: unknown
-      time?: unknown
-      after?: unknown
-      clear?: unknown
-      watch?: unknown
-    }>()
-
-    if (body.clear) {
-      if (
-        body.date != null ||
-        body.time != null ||
-        body.after != null ||
-        body.watch != null
-      )
-        return c.json(
-          { error: 'clear takes no trigger (--date/--time/--after/--watch)' },
-          400,
-        )
-      let cleared = false
-      await mutateTask(file, (t) => {
-        cleared = hasPendingTrigger(t)
-        if (!cleared) return
-        clearPendingTriggers(t)
-        t.updatedAt = new Date().toISOString()
-      })
-      const task = await readTask(project.dataDir, id)
-      if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-      return c.json({ ...publicTask(task), cleared })
-    }
-
-    if (body.watch != null) {
-      if (body.date != null || body.time != null || body.after != null)
-        return c.json(
-          { error: '--watch combines with no other trigger (--date/--time/--after)' },
-          400,
-        )
-      const watch = parseWatchBody(body.watch)
-      if ('error' in watch) return c.json({ error: watch.error }, 400)
-      const refusal = await watcherRefusal(WATCHERS_FILE, watch.watcher)
-      if (refusal) return c.json({ error: refusal.message }, 400)
-      const task = await readTask(project.dataDir, id)
-      if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-      // The first run happens now, outside the task's lock, so the arming turn's
-      // streamed updates don't queue behind a watcher that takes its whole budget.
-      const res = await watcherRunRequest(project, id, task, watch)
-      if (!res.ok || !res.outcome)
-        return c.json({ error: `could not run ${watch.watcher}: ${res.error}` }, 503)
-      const outcome = res.outcome
-      if (outcome.kind === 'error')
-        return c.json({ error: outcome.error }, outcome.permanent ? 400 : 503)
-      const armedAt = new Date().toISOString()
-      let landed = false
-      await mutateTask(file, (t) => {
-        // Landed while the watcher ran: arming now would revive it.
-        landed = t.status === 'landed' && task.status !== 'landed'
-        if (landed) return
-        saveWatchState(t, watch, outcome.state)
-        clearPendingTriggers(t)
-        if (outcome.kind === 'fired') return
-        recordStatusTransition(t, 'riding', armedAt)
-        t.watch = { ...watch, armedAt, lastRunAt: armedAt }
-        t.status = 'riding'
-        t.updatedAt = armedAt
-      })
-      if (landed) return c.json({ error: 'the task landed; no watch armed' }, 409)
-      const armed = await readTask(project.dataDir, id)
-      if (!armed) return c.json({ error: await noSuchTask(project, id) }, 404)
-      return c.json(
-        outcome.kind === 'fired'
-          ? { ...publicTask(armed), fired: true, message: outcome.message }
-          : publicTask(armed),
-      )
-    }
-
-    const sched = resolveSchedule(body)
-    if ('error' in sched) return c.json({ error: sched.error }, 400)
-    const awaited = await resolveAfter(project, body.after, id)
-    if ('error' in awaited) return c.json({ error: awaited.error }, 400)
-    const scheduledFor = sched.scheduledFor ?? undefined
-    const waitingFor = awaited.waitFor.length ? awaited.waitFor : undefined
-    if (!scheduledFor && !waitingFor)
-      return c.json(
-        { error: 'a time (--date/--time) or condition (--after) is required' },
+        { error: 'clear takes no trigger (--date/--time/--after/--watch)' },
         400,
       )
-    // Snapshot the awaited tasks for the event's links before entering the
-    // mutation (the readTask calls are async).
-    const awaiting = waitingFor
-      ? await describeAwaited(project, waitingFor)
-      : undefined
-
-    const at = new Date().toISOString()
+    let cleared = false
     await mutateTask(file, (t) => {
-      // Record leaving any notable status (wedged/landed); paced is a derived,
-      // quiet presentation, so for the common riding→paced this is a no-op.
-      recordStatusTransition(t, 'riding', at)
-      // Replace any prior triggers so re-arming doesn't leave a stale one armed.
+      cleared = hasPendingTrigger(t)
+      if (!cleared) return
       clearPendingTriggers(t)
-      if (scheduledFor) t.scheduledFor = scheduledFor
-      if (waitingFor) t.waitingFor = waitingFor
-      // An await condition is what's shown (with its links) even alongside a time
-      // fallback; a pure time wakeup keeps the scheduled event.
-      pushEventItem(
-        t,
-        waitingFor
-          ? { eventKind: 'awaiting', title: t.title, awaiting }
-          : { eventKind: 'scheduled', title: t.title, scheduledFor },
-        at,
-      )
-      // Stored status collapses to `riding`; publicTask serves `paced`
-      // (decorated with the scheduledFor/waitingFor set above) since no ride is
-      // open. The daemon-driven turn, if one is still streaming, closes its ride
-      // on `done`, at which point the rest presentation takes over cleanly.
-      t.status = 'riding'
-      t.updatedAt = at
+      t.updatedAt = new Date().toISOString()
     })
     const task = await readTask(project.dataDir, id)
     if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-    return c.json(publicTask(task))
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
+    return c.json({ ...publicTask(task), cleared })
   }
-})
+
+  if (body.watch != null) {
+    if (body.date != null || body.time != null || body.after != null)
+      return c.json(
+        { error: '--watch combines with no other trigger (--date/--time/--after)' },
+        400,
+      )
+    const watch = parseWatchBody(body.watch)
+    if ('error' in watch) return c.json({ error: watch.error }, 400)
+    const refusal = await watcherRefusal(WATCHERS_FILE, watch.watcher)
+    if (refusal) return c.json({ error: refusal.message }, 400)
+    const task = await readTask(project.dataDir, id)
+    if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
+    // The first run happens now, outside the task's lock, so the arming turn's
+    // streamed updates don't queue behind a watcher that takes its whole budget.
+    const res = await watcherRunRequest(project, id, task, watch)
+    if (!res.ok || !res.outcome)
+      return c.json({ error: `could not run ${watch.watcher}: ${res.error}` }, 503)
+    const outcome = res.outcome
+    if (outcome.kind === 'error')
+      return c.json({ error: outcome.error }, outcome.permanent ? 400 : 503)
+    const armedAt = new Date().toISOString()
+    let landed = false
+    await mutateTask(file, (t) => {
+      // Landed while the watcher ran: arming now would revive it.
+      landed = t.status === 'landed' && task.status !== 'landed'
+      if (landed) return
+      saveWatchState(t, watch, outcome.state)
+      clearPendingTriggers(t)
+      if (outcome.kind === 'fired') return
+      recordStatusTransition(t, 'riding', armedAt)
+      t.watch = { ...watch, armedAt, lastRunAt: armedAt }
+      t.status = 'riding'
+      t.updatedAt = armedAt
+    })
+    if (landed) return c.json({ error: 'the task landed; no watch armed' }, 409)
+    const armed = await readTask(project.dataDir, id)
+    if (!armed) return c.json({ error: await noSuchTask(project, id) }, 404)
+    return c.json(
+      outcome.kind === 'fired'
+        ? { ...publicTask(armed), fired: true, message: outcome.message }
+        : publicTask(armed),
+    )
+  }
+
+  const sched = resolveSchedule(body)
+  if ('error' in sched) return c.json({ error: sched.error }, 400)
+  const awaited = await resolveAfter(project, body.after, id)
+  if ('error' in awaited) return c.json({ error: awaited.error }, 400)
+  const scheduledFor = sched.scheduledFor ?? undefined
+  const waitingFor = awaited.waitFor.length ? awaited.waitFor : undefined
+  if (!scheduledFor && !waitingFor)
+    return c.json(
+      { error: 'a time (--date/--time) or condition (--after) is required' },
+      400,
+    )
+  // Snapshot the awaited tasks for the event's links before entering the
+  // mutation (the readTask calls are async).
+  const awaiting = waitingFor
+    ? await describeAwaited(project, waitingFor)
+    : undefined
+
+  const at = new Date().toISOString()
+  await mutateTask(file, (t) => {
+    // Record leaving any notable status (wedged/landed); paced is a derived,
+    // quiet presentation, so for the common riding→paced this is a no-op.
+    recordStatusTransition(t, 'riding', at)
+    // Replace any prior triggers so re-arming doesn't leave a stale one armed.
+    clearPendingTriggers(t)
+    if (scheduledFor) t.scheduledFor = scheduledFor
+    if (waitingFor) t.waitingFor = waitingFor
+    // An await condition is what's shown (with its links) even alongside a time
+    // fallback; a pure time wakeup keeps the scheduled event.
+    pushEventItem(
+      t,
+      waitingFor
+        ? { eventKind: 'awaiting', title: t.title, awaiting }
+        : { eventKind: 'scheduled', title: t.title, scheduledFor },
+      at,
+    )
+    // Stored status collapses to `riding`; publicTask serves `paced`
+    // (decorated with the scheduledFor/waitingFor set above) since no ride is
+    // open. The daemon-driven turn, if one is still streaming, closes its ride
+    // on `done`, at which point the rest presentation takes over cleanly.
+    t.status = 'riding'
+    t.updatedAt = at
+  })
+  const task = await readTask(project.dataDir, id)
+  if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
+  return c.json(publicTask(task))
+}))
 
 // Relaunch the current task under a fresh provider session, keeping the same
 // task id (`lander relaunch`). A task's provider session lives entirely in
@@ -2994,125 +2953,116 @@ app.post('/api/:project/tasks/:id/ride', async (c) => {
 // scheduled messages); it leaves the armed 'relaunched' event as history, like
 // `ride --clear` leaves its 'scheduled' event. Only the task itself or the UI may
 // relaunch — a task relaunches its own session.
-app.post('/api/:project/tasks/:id/relaunch', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const file = path.join(project.dataDir, `${id}.json`)
-    if (!(await readTask(project.dataDir, id)))
-      return c.json({ error: await noSuchTask(project, id) }, 404)
+app.post(...taskRoute('/api/:project/tasks/:id/relaunch', async (c, { project, id, file }) => {
+  if (!(await readTask(project.dataDir, id)))
+    return c.json({ error: await noSuchTask(project, id) }, 404)
 
-    const principal = c.get('principal')
-    if (
-      principal.kind !== 'ui' &&
-      !isSelfPrincipal(principal, project, id)
-    )
-      return c.json({ error: 'only the task itself may relaunch its session' }, 403)
+  const principal = c.get('principal')
+  if (
+    principal.kind !== 'ui' &&
+    !isSelfPrincipal(principal, project, id)
+  )
+    return c.json({ error: 'only the task itself may relaunch its session' }, 403)
 
-    const body = await c.req.json<{
-      message?: unknown
-      date?: unknown
-      time?: unknown
-      after?: unknown
-      interval?: unknown
-      repeatCount?: unknown
-      repeatUntil?: unknown
-      clear?: unknown
-      flow?: unknown
-    }>()
+  const body = await c.req.json<{
+    message?: unknown
+    date?: unknown
+    time?: unknown
+    after?: unknown
+    interval?: unknown
+    repeatCount?: unknown
+    repeatUntil?: unknown
+    clear?: unknown
+    flow?: unknown
+  }>()
 
-    // Drop a pending scheduled relaunch armed earlier — the analog of `ride
-    // --clear`. Removes only the relaunch-flagged scheduled messages (an ordinary
-    // `lander send` deferral is untouched); idempotent, reporting whether anything
-    // was disarmed.
-    if (body.clear) {
-      if (body.date != null || body.time != null || body.after != null)
-        return c.json(
-          { error: 'clear takes no trigger (--date/--time/--after)' },
-          400,
-        )
-      let cleared = false
-      await mutateTask(file, (t) => {
-        const pending = t.scheduledMessages ?? []
-        const rest = pending.filter((m) => !m.relaunch)
-        cleared = rest.length !== pending.length
-        if (!cleared) return
-        if (rest.length) t.scheduledMessages = rest
-        else delete t.scheduledMessages
-        t.updatedAt = new Date().toISOString()
-      })
-      const task = await readTask(project.dataDir, id)
-      if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-      return c.json({ ...publicTask(task), cleared })
-    }
-
-    const rawMessage = typeof body.message === 'string' ? body.message : ''
-    if (!rawMessage.trim()) return c.json({ error: 'message is required' }, 400)
-
-    // A `--date`/`--time` and/or `--after` relaunch defers the seal to the
-    // trigger; absent all, seal now. Mirror `lander send`'s trigger resolution.
-    const sched = resolveSchedule(body)
-    if ('error' in sched) return c.json({ error: sched.error }, 400)
-    const awaited = await resolveAfter(project, body.after)
-    if ('error' in awaited) return c.json({ error: awaited.error }, 400)
-    // `--interval` (with an optional `--repeat-count`/`--repeat-until` bound) makes
-    // the relaunch repeat: each occurrence arms the next one `interval` minutes
-    // later. Absent `--interval` it's a one-shot, as before.
-    const rep = resolveRepeat(body)
-    if ('error' in rep) return c.json({ error: rep.error }, 400)
-    const deliverAt = sched.scheduledFor ?? undefined
-    const waitFor = awaited.waitFor.length ? awaited.waitFor : undefined
-    const repeat = rep.repeat ?? undefined
-    // `--flow` moves the fresh session onto another flow, checked as a new
-    // task's flow is.
-    let flow: string | undefined
-    if (body.flow != null) {
-      const resolved = resolveNewTaskFlow(project.slug, body.flow)
-      if ('error' in resolved) return c.json({ error: resolved.error }, 400)
-      flow = resolved.flow
-    }
-
-    const at = new Date().toISOString()
-
-    if (deliverAt || waitFor) {
-      // Scheduled (B): arm a relaunch-flagged scheduled message; the session is
-      // sealed by deliverScheduledMessages when the trigger fires, not now. A
-      // repeat spec rides along and re-arms the next occurrence on each delivery.
-      await mutateTask(file, (t) => {
-        armScheduledRelaunch(t, { text: rawMessage, deliverAt, waitFor, repeat, flow }, at)
-      })
-      const armed = await readTask(project.dataDir, id)
-      if (!armed) return c.json({ error: await noSuchTask(project, id) }, 404)
-      return c.json(publicTask(armed))
-    }
-
-    // Immediate (A): seal now and queue the message for the fresh session. A
-    // repeat spec arms the first successor off this delivery.
-    // The normal path is a mid-turn call, where the pair-keyed running claim exists:
-    // the in-flight drainer picks up the queued message and the sealed session
-    // mints a fresh one. If nothing is running (e.g. relaunching a rested/landed
-    // task), start a drainer now.
-    await mutateThenDrive(project, id, (t) => {
-      applyRelaunch(t, rawMessage, at, {
-        repeat,
-        flow,
-      })
-      // Same as /messages: the crossing inside applyRelaunch covers a
-      // wedged/landed task, and this covers the advisory ask on a task that was
-      // riding all along, where there's no crossing to carry the rule.
-      withdrawOpenAsks(t)
-      return true
+  // Drop a pending scheduled relaunch armed earlier — the analog of `ride
+  // --clear`. Removes only the relaunch-flagged scheduled messages (an ordinary
+  // `lander send` deferral is untouched); idempotent, reporting whether anything
+  // was disarmed.
+  if (body.clear) {
+    if (body.date != null || body.time != null || body.after != null)
+      return c.json(
+        { error: 'clear takes no trigger (--date/--time/--after)' },
+        400,
+      )
+    let cleared = false
+    await mutateTask(file, (t) => {
+      const pending = t.scheduledMessages ?? []
+      const rest = pending.filter((m) => !m.relaunch)
+      cleared = rest.length !== pending.length
+      if (!cleared) return
+      if (rest.length) t.scheduledMessages = rest
+      else delete t.scheduledMessages
+      t.updatedAt = new Date().toISOString()
     })
-
-    const updated = await readTask(project.dataDir, id)
-    if (!updated) return c.json({ error: await noSuchTask(project, id) }, 404)
-    return c.json(publicTask(updated))
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
+    const task = await readTask(project.dataDir, id)
+    if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
+    return c.json({ ...publicTask(task), cleared })
   }
-})
+
+  const rawMessage = typeof body.message === 'string' ? body.message : ''
+  if (!rawMessage.trim()) return c.json({ error: 'message is required' }, 400)
+
+  // A `--date`/`--time` and/or `--after` relaunch defers the seal to the
+  // trigger; absent all, seal now. Mirror `lander send`'s trigger resolution.
+  const sched = resolveSchedule(body)
+  if ('error' in sched) return c.json({ error: sched.error }, 400)
+  const awaited = await resolveAfter(project, body.after)
+  if ('error' in awaited) return c.json({ error: awaited.error }, 400)
+  // `--interval` (with an optional `--repeat-count`/`--repeat-until` bound) makes
+  // the relaunch repeat: each occurrence arms the next one `interval` minutes
+  // later. Absent `--interval` it's a one-shot, as before.
+  const rep = resolveRepeat(body)
+  if ('error' in rep) return c.json({ error: rep.error }, 400)
+  const deliverAt = sched.scheduledFor ?? undefined
+  const waitFor = awaited.waitFor.length ? awaited.waitFor : undefined
+  const repeat = rep.repeat ?? undefined
+  // `--flow` moves the fresh session onto another flow, checked as a new
+  // task's flow is.
+  let flow: string | undefined
+  if (body.flow != null) {
+    const resolved = resolveNewTaskFlow(project.slug, body.flow)
+    if ('error' in resolved) return c.json({ error: resolved.error }, 400)
+    flow = resolved.flow
+  }
+
+  const at = new Date().toISOString()
+
+  if (deliverAt || waitFor) {
+    // Scheduled (B): arm a relaunch-flagged scheduled message; the session is
+    // sealed by deliverScheduledMessages when the trigger fires, not now. A
+    // repeat spec rides along and re-arms the next occurrence on each delivery.
+    await mutateTask(file, (t) => {
+      armScheduledRelaunch(t, { text: rawMessage, deliverAt, waitFor, repeat, flow }, at)
+    })
+    const armed = await readTask(project.dataDir, id)
+    if (!armed) return c.json({ error: await noSuchTask(project, id) }, 404)
+    return c.json(publicTask(armed))
+  }
+
+  // Immediate (A): seal now and queue the message for the fresh session. A
+  // repeat spec arms the first successor off this delivery.
+  // The normal path is a mid-turn call, where the pair-keyed running claim exists:
+  // the in-flight drainer picks up the queued message and the sealed session
+  // mints a fresh one. If nothing is running (e.g. relaunching a rested/landed
+  // task), start a drainer now.
+  await mutateThenDrive(project, id, (t) => {
+    applyRelaunch(t, rawMessage, at, {
+      repeat,
+      flow,
+    })
+    // Same as /messages: the crossing inside applyRelaunch covers a
+    // wedged/landed task, and this covers the advisory ask on a task that was
+    // riding all along, where there's no crossing to carry the rule.
+    withdrawOpenAsks(t)
+    return true
+  })
+
+  const updated = await readTask(project.dataDir, id)
+  if (!updated) return c.json({ error: await noSuchTask(project, id) }, 404)
+  return c.json(publicTask(updated))
+}))
 
 // Whether a path is the project root or lives under it (a subdir, or a worktree
 // inside it). Used to bound the recorded cwd so a wandered `/tmp` or
@@ -3126,52 +3076,43 @@ function isUnderRoot(root: string, p: string): boolean {
 // hook via `lander record-cwd` — see Task.cwd for what reads it. A bare cwd
 // write isn't a turn boundary, so it doesn't bump updatedAt or emit an event —
 // it's invisible to the sort order and the timeline.
-app.post('/api/:project/tasks/:id/cwd', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const file = path.join(project.dataDir, `${id}.json`)
-    if (!(await readTask(project.dataDir, id)))
-      return c.json({ error: await noSuchTask(project, id) }, 404)
+app.post(...taskRoute('/api/:project/tasks/:id/cwd', async (c, { project, id, file }) => {
+  if (!(await readTask(project.dataDir, id)))
+    return c.json({ error: await noSuchTask(project, id) }, 404)
 
-    const principal = c.get('principal')
-    if (
-      principal.kind !== 'ui' &&
-      !isSelfPrincipal(principal, project, id)
-    )
-      return c.json({ error: 'only the task itself may record its cwd' }, 403)
+  const principal = c.get('principal')
+  if (
+    principal.kind !== 'ui' &&
+    !isSelfPrincipal(principal, project, id)
+  )
+    return c.json({ error: 'only the task itself may record its cwd' }, 403)
 
-    const body = await c.req.json<{ cwd?: unknown }>()
-    if (typeof body.cwd !== 'string' || !body.cwd)
-      return c.json({ error: 'cwd is required' }, 400)
-    const cwd = body.cwd
-    // An independent server-side bound: only persist a cwd under the project root
-    // (the root itself, a subdir, or a worktree inside it). A wandered `/tmp` or
-    // sibling-repo cwd is dropped, so it can
-    // never become the next turn's launch dir regardless of adapter. The daemon's
-    // launch-at-root already neutralizes the practical harm for Claude; this caps
-    // Codex's resume-from-recorded-cwd (and its one cross-repo gitCommonDir edge).
-    if (!isUnderRoot(project.path, cwd))
-      return c.json({ error: 'cwd must be under the project root' }, 400)
+  const body = await c.req.json<{ cwd?: unknown }>()
+  if (typeof body.cwd !== 'string' || !body.cwd)
+    return c.json({ error: 'cwd is required' }, 400)
+  const cwd = body.cwd
+  // An independent server-side bound: only persist a cwd under the project root
+  // (the root itself, a subdir, or a worktree inside it). A wandered `/tmp` or
+  // sibling-repo cwd is dropped, so it can
+  // never become the next turn's launch dir regardless of adapter. The daemon's
+  // launch-at-root already neutralizes the practical harm for Claude; this caps
+  // Codex's resume-from-recorded-cwd (and its one cross-repo gitCommonDir edge).
+  if (!isUnderRoot(project.path, cwd))
+    return c.json({ error: 'cwd must be under the project root' }, 400)
 
-    await mutateTask(file, (t) => {
-      // A relaunch into another flow drops the old flow's cwd, and the run it
-      // sealed reports its own cwd once more as it finishes.
-      const sealed = isSealedRun(t, t.runId)
-        ? t.rides?.find((r) => r.id === t.runId)
-        : undefined
-      if (sealed?.flow && sealed.flow !== taskFlow(t)) return
-      t.cwd = cwd
-    })
-    const task = await readTask(project.dataDir, id)
-    if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-    return c.json(publicTask(task))
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
-  }
-})
+  await mutateTask(file, (t) => {
+    // A relaunch into another flow drops the old flow's cwd, and the run it
+    // sealed reports its own cwd once more as it finishes.
+    const sealed = isSealedRun(t, t.runId)
+      ? t.rides?.find((r) => r.id === t.runId)
+      : undefined
+    if (sealed?.flow && sealed.flow !== taskFlow(t)) return
+    t.cwd = cwd
+  })
+  const task = await readTask(project.dataDir, id)
+  if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
+  return c.json(publicTask(task))
+}))
 
 async function moveTask(
   project: Project,
@@ -3205,138 +3146,118 @@ async function moveTask(
 // A task's managed tasks, and theirs, move with it, and the UI and other tasks
 // can't move one by itself. A task may archive or restore only the tasks it
 // launched.
-app.post('/api/:project/tasks/:id/archive', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
+app.post(...taskRoute('/api/:project/tasks/:id/archive', async (c, { project, id }) => {
+  const body = await c.req
+    .json<{ archived?: unknown }>()
+    .catch(() => ({}) as { archived?: unknown })
+  const archived = body.archived !== false // default: archive
+  const fromDir = archived ? project.dataDir : project.archiveDir
+  const missing = async () =>
+    c.json(
+      {
+        error: archived
+          ? await noSuchTask(project, id)
+          : `no archived task ${id} in this project`,
+      },
+      404,
+    )
+  const task = await readTask(fromDir, id)
+  if (!task) return missing()
+  const verb = archived ? 'archive' : 'restore'
+  if (task.managed && task.spawnedBy)
+    return c.json(
+      {
+        error: `task ${id} is managed by task ${task.spawnedBy}, so it is ${verb}d along with that task`,
+      },
+      409,
+    )
+  const principal = c.get('principal')
+  if (principal.kind === 'task' && !(await launchedBy(task, principal)))
+    return c.json({ error: `a task may only ${verb} tasks it launched` }, 403)
+
+  const descendants = await managedDescendants(fromDir, id)
+  if (archived && hasLiveRun(project.slug, id, task))
+    return c.json({ error: 'cannot archive a task while it is riding' }, 409)
+  const key = taskKey(project.slug, id)
+  if (archived) archiving.add(key)
   try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const body = await c.req
-      .json<{ archived?: unknown }>()
-      .catch(() => ({}) as { archived?: unknown })
-    const archived = body.archived !== false // default: archive
-    const fromDir = archived ? project.dataDir : project.archiveDir
-    const missing = async () =>
-      c.json(
-        {
-          error: archived
-            ? await noSuchTask(project, id)
-            : `no archived task ${id} in this project`,
-        },
-        404,
-      )
-    const task = await readTask(fromDir, id)
-    if (!task) return missing()
-    const verb = archived ? 'archive' : 'restore'
-    if (task.managed && task.spawnedBy)
-      return c.json(
-        {
-          error: `task ${id} is managed by task ${task.spawnedBy}, so it is ${verb}d along with that task`,
-        },
-        409,
-      )
-    const principal = c.get('principal')
-    if (principal.kind === 'task' && !(await launchedBy(task, principal)))
-      return c.json({ error: `a task may only ${verb} tasks it launched` }, 403)
-
-    const descendants = await managedDescendants(fromDir, id)
-    if (archived && hasLiveRun(project.slug, id, task))
-      return c.json({ error: 'cannot archive a task while it is riding' }, 409)
-    const key = taskKey(project.slug, id)
-    if (archived) archiving.add(key)
-    try {
-      if (archived) {
-        const riding = async () => {
-          for (const child of descendants) {
-            const t = await readTask(fromDir, child)
-            if (t && hasLiveRun(project.slug, child, t)) return { child }
-          }
-        }
-        // Its managed tasks' runs stop, as when it lands. A task stays in
-        // `running` a moment after its ride closes, so wait on that too.
-        let busy = await riding()
-        if (busy) {
-          let sent = false
-          for (const child of descendants) {
-            const runId = (await readTask(fromDir, child))?.runId
-            if (runId) sent = sendToDaemon({ type: 'interrupt', runId }) || sent
-          }
-          const deadline = Date.now() + 3000
-          while (sent && busy && Date.now() < deadline) {
-            await sleep(50)
-            busy = await riding()
-          }
-        }
-        if (busy)
-          return c.json(
-            { error: `cannot archive a task while task ${busy.child}, which it manages, is still riding` },
-            409,
-          )
-      }
-      const moved: string[] = []
-      let refusal: { of: string; reason: 'missing' | 'conflict' | 'riding' } | undefined
-      let movedTask: Task | undefined
-      for (const each of [...descendants, id]) {
-        const result = await moveTask(project, each, archived)
-        if ('moved' in result) {
-          moved.push(each)
-          if (each === id) movedTask = result.moved
-        } else if (each === id || result.refused !== 'missing') {
-          // A missing descendant was already moved by a request for the same family.
-          refusal = { of: each, reason: result.refused }
-          break
+    if (archived) {
+      const riding = async () => {
+        for (const child of descendants) {
+          const t = await readTask(fromDir, child)
+          if (t && hasLiveRun(project.slug, child, t)) return { child }
         }
       }
-      if (refusal) {
-        for (const back of moved) await moveTask(project, back, !archived)
-        if (refusal.reason === 'missing') return missing()
-        const child = refusal.of === id ? undefined : `task ${refusal.of}, which it manages,`
-        if (refusal.reason === 'conflict')
-          return c.json({ error: `${child ?? 'task'} already exists in destination pool` }, 409)
-        return c.json({ error: `cannot archive a task while ${child ?? 'it'} is riding` }, 409)
+      // Its managed tasks' runs stop, as when it lands. A task stays in
+      // `running` a moment after its ride closes, so wait on that too.
+      let busy = await riding()
+      if (busy) {
+        let sent = false
+        for (const child of descendants) {
+          const runId = (await readTask(fromDir, child))?.runId
+          if (runId) sent = sendToDaemon({ type: 'interrupt', runId }) || sent
+        }
+        const deadline = Date.now() + 3000
+        while (sent && busy && Date.now() < deadline) {
+          await sleep(50)
+          busy = await riding()
+        }
       }
-      if (archived)
-        for (const one of moved) void releaseCheckoutIfAtRest(project.slug, one)
-      return c.json(publicTask({ ...movedTask!, archived }))
-    } finally {
-      archiving.delete(key)
+      if (busy)
+        return c.json(
+          { error: `cannot archive a task while task ${busy.child}, which it manages, is still riding` },
+          409,
+        )
     }
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
+    const moved: string[] = []
+    let refusal: { of: string; reason: 'missing' | 'conflict' | 'riding' } | undefined
+    let movedTask: Task | undefined
+    for (const each of [...descendants, id]) {
+      const result = await moveTask(project, each, archived)
+      if ('moved' in result) {
+        moved.push(each)
+        if (each === id) movedTask = result.moved
+      } else if (each === id || result.refused !== 'missing') {
+        // A missing descendant was already moved by a request for the same family.
+        refusal = { of: each, reason: result.refused }
+        break
+      }
+    }
+    if (refusal) {
+      for (const back of moved) await moveTask(project, back, !archived)
+      if (refusal.reason === 'missing') return missing()
+      const child = refusal.of === id ? undefined : `task ${refusal.of}, which it manages,`
+      if (refusal.reason === 'conflict')
+        return c.json({ error: `${child ?? 'task'} already exists in destination pool` }, 409)
+      return c.json({ error: `cannot archive a task while ${child ?? 'it'} is riding` }, 409)
+    }
+    if (archived)
+      for (const one of moved) void releaseCheckoutIfAtRest(project.slug, one)
+    return c.json(publicTask({ ...movedTask!, archived }))
+  } finally {
+    archiving.delete(key)
   }
-})
+}))
 
-app.get('/api/:project/tasks/:id/app', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  const id = c.req.param('id')
-  if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
+app.get(...taskRoute('/api/:project/tasks/:id/app', async (c, { project, id }) => {
   const result = await requestAppStatus({ project: project.slug, taskId: id })
   if (!result.ok)
     return c.json({ error: result.error }, (result.status ?? 500) as ContentfulStatusCode)
   return c.json({ app: result.app ?? null })
-})
+}))
 
-app.get('/api/:project/tasks/:id/app/log', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
+app.get(...taskRoute('/api/:project/tasks/:id/app/log', async (c, { project, id }) => {
   if ((await resolvePrincipal(c.req)).kind !== 'ui')
     return c.json({ error: 'only the browser may read an app log' }, 403)
-  const id = c.req.param('id')
-  if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
   const result = await requestAppLog({ project: project.slug, taskId: id })
   if (!result.ok)
     return c.json({ error: result.error }, (result.status ?? 500) as ContentfulStatusCode)
   return c.json({ text: result.text ?? '' })
-})
+}))
 
-app.post('/api/:project/tasks/:id/app/:action', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
+app.post(...taskRoute('/api/:project/tasks/:id/app/:action', async (c, { project, id }) => {
   if (c.get('principal').kind !== 'ui')
     return c.json({ error: 'only the browser may control an app' }, 403)
-  const id = c.req.param('id')
-  if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
   const action = c.req.param('action')
   if (action === 'touch') {
     touchApp(project.slug, id, 'activity')
@@ -3353,236 +3274,148 @@ app.post('/api/:project/tasks/:id/app/:action', async (c) => {
   if (!result.ok)
     return c.json({ error: result.error }, (result.status ?? 500) as ContentfulStatusCode)
   return c.json({ app: result.app ?? null })
-})
+}))
 
 // Re-title a task from its conversation (its user messages — see below). Unlike
 // the background generation at creation time, this blocks and returns the updated
 // task so the UI can show the new title immediately.
-app.post('/api/:project/tasks/:id/retitle', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const file = path.join(project.dataDir, `${id}.json`)
+app.post(...taskRoute('/api/:project/tasks/:id/retitle', async (c, { project, id, file }) => {
+  const task = await readTask(project.dataDir, id)
+  if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
 
-    const task = await readTask(project.dataDir, id)
-    if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-
-    // Title from the user's own messages only. The goal lives in what the user
-    // asked for; the assistant's replies are execution detail that dominates the
-    // transcript by volume and pulls titles off-goal and over-length.
-    const goal = userItems(task)
-      .map((m) => m.text)
-      .join('\n\n')
-    const next = await generateTitle(project.path, goal)
-    // Generation failed — keep the current title rather than blanking it.
-    if (!next) return c.json(publicTask(task))
-    // Apply through mutateTask (a fresh read under the per-file lock) so the
-    // slow generateTitle above didn't read a task that a concurrent run has
-    // since written — the rename would otherwise clobber that streamed update.
-    await mutateTask(file, (t) => {
-      // This deliberate naming settles the title, so a pending retry from an
-      // earlier failure shouldn't fire on the next wakeup and overwrite it.
-      delete t.titlePending
-      // A deliberate re-title (the "suggest a title" button), so record it as a
-      // rename — unlike the automatic first naming, which amends the launch event.
-      if (next !== t.title) {
-        pushEventItem(t, { eventKind: 'renamed', title: next }, new Date().toISOString())
-        t.updatedAt = new Date().toISOString()
-      }
-      t.title = next
-    })
-    const updated = await readTask(project.dataDir, id)
-    return c.json(publicTask(updated ?? task))
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
-  }
-})
+  // Title from the user's own messages only. The goal lives in what the user
+  // asked for; the assistant's replies are execution detail that dominates the
+  // transcript by volume and pulls titles off-goal and over-length.
+  const goal = userItems(task)
+    .map((m) => m.text)
+    .join('\n\n')
+  const next = await generateTitle(project.path, goal)
+  // Generation failed — keep the current title rather than blanking it.
+  if (!next) return c.json(publicTask(task))
+  // Apply through mutateTask (a fresh read under the per-file lock) so the
+  // slow generateTitle above didn't read a task that a concurrent run has
+  // since written — the rename would otherwise clobber that streamed update.
+  await mutateTask(file, (t) => {
+    // This deliberate naming settles the title, so a pending retry from an
+    // earlier failure shouldn't fire on the next wakeup and overwrite it.
+    delete t.titlePending
+    // A deliberate re-title (the "suggest a title" button), so record it as a
+    // rename — unlike the automatic first naming, which amends the launch event.
+    if (next !== t.title) {
+      pushEventItem(t, { eventKind: 'renamed', title: next }, new Date().toISOString())
+      t.updatedAt = new Date().toISOString()
+    }
+    t.title = next
+  })
+  const updated = await readTask(project.dataDir, id)
+  return c.json(publicTask(updated ?? task))
+}))
 
 const composed = createComposedStore()
 
-app.post('/api/:project/tasks/:id/composed', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  const id = c.req.param('id')
-  if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
+app.post(...taskRoute('/api/:project/tasks/:id/composed', async (c, { project, id }) => {
   const body = await c.req.json<{ message?: unknown; managed?: unknown }>()
   const message = typeof body.message === 'string' ? body.message : ''
   if (!message.trim()) return c.json({ error: 'message is required' }, 400)
   const draft: ComposedMessage =
     body.managed === true ? { message, managed: true } : { message }
   return c.json({ id: composed.put(project.slug, id, draft) }, 201)
-})
+}))
 
-app.get('/api/:project/tasks/:id/composed/:draft', (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  const id = c.req.param('id')
-  if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
+app.get(...taskRoute('/api/:project/tasks/:id/composed/:draft', async (c, { project, id }) => {
   const draft = composed.get(project.slug, id, c.req.param('draft'))
   if (draft === undefined)
     return c.json({ error: 'no such composed message; compose it again' }, 404)
   return c.json(draft)
-})
+}))
 
-app.post('/api/:project/tasks/:id/messages', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const file = path.join(project.dataDir, `${id}.json`)
+app.post(...taskRoute('/api/:project/tasks/:id/messages', async (c, { project, id, file }) => {
+  const task = await readTask(project.dataDir, id)
+  if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
 
-    const task = await readTask(project.dataDir, id)
-    if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
+  const body = await c.req.json<{
+    message?: unknown
+    date?: unknown
+    time?: unknown
+    after?: unknown
+    attachments?: unknown
+    await?: unknown
+  }>()
+  const rawMessage = typeof body.message === 'string' ? body.message : ''
+  if (!rawMessage.trim()) return c.json({ error: 'message is required' }, 400)
+  if (c.get('principal').kind === 'ui') touchApp(project.slug, id, 'activity')
 
-    const body = await c.req.json<{
-      message?: unknown
-      date?: unknown
-      time?: unknown
-      after?: unknown
-      attachments?: unknown
-      await?: unknown
-    }>()
-    const rawMessage = typeof body.message === 'string' ? body.message : ''
-    if (!rawMessage.trim()) return c.json({ error: 'message is required' }, 400)
-    if (c.get('principal').kind === 'ui') touchApp(project.slug, id, 'activity')
+  // A task may only message tasks in its own project (the human, via the UI
+  // token, may message any). The `lander send` CLI always targets the caller's
+  // own project, so this just enforces that server-side.
+  const principal = c.get('principal')
+  if (principal.kind === 'task' && principal.slug !== c.req.param('project'))
+    return c.json(
+      { error: 'a task may only message tasks in its own project' },
+      403,
+    )
 
-    // A task may only message tasks in its own project (the human, via the UI
-    // token, may message any). The `lander send` CLI always targets the caller's
-    // own project, so this just enforces that server-side.
-    const principal = c.get('principal')
-    if (principal.kind === 'task' && principal.slug !== c.req.param('project'))
-      return c.json(
-        { error: 'a task may only message tasks in its own project' },
-        403,
-      )
-
-    // When one task messages another, the message records its sender, so the
-    // recipient's agent reads it named ahead of the words (attributedPrompt) and
-    // a human reader sees who sent it. A task messaging itself, or the human via
-    // the UI, is unattributed.
-    const from =
-      principal.kind === 'task' && principal.id !== id
-        ? { task: principal.id, via: 'send' as const }
-        : undefined
-    // `--await` wakes the sender, so it applies only where there is a sending
-    // task to wake — ignored, like `launch --await`, for the human and for a
-    // task messaging itself.
-    const notify = body.await === true && !!from
-    const message = rawMessage
-
-    // What an action record echoes back on the sender: their own words — the
-    // actor's timeline already knows who it is.
-    const sentText = actionText(rawMessage)
-
-    // A `--date`/`--time` and/or `--after` send defers delivery; absent all,
-    // deliver now.
-    const sched = resolveSchedule(body)
-    if ('error' in sched) return c.json({ error: sched.error }, 400)
-    const awaited = await resolveAfter(project, body.after)
-    if ('error' in awaited) return c.json({ error: awaited.error }, 400)
-    const attached = await resolveAttachments(project, body.attachments)
-    if ('error' in attached) return c.json({ error: attached.error }, 400)
-    const attachments = attached.attachments.length
-      ? attached.attachments
+  // When one task messages another, the message records its sender, so the
+  // recipient's agent reads it named ahead of the words (attributedPrompt) and
+  // a human reader sees who sent it. A task messaging itself, or the human via
+  // the UI, is unattributed.
+  const from =
+    principal.kind === 'task' && principal.id !== id
+      ? { task: principal.id, via: 'send' as const }
       : undefined
-    const deliverAt = sched.scheduledFor ?? undefined
-    const waitFor = awaited.waitFor.length ? awaited.waitFor : undefined
+  // `--await` wakes the sender, so it applies only where there is a sending
+  // task to wake — ignored, like `launch --await`, for the human and for a
+  // task messaging itself.
+  const notify = body.await === true && !!from
+  const message = rawMessage
 
-    if (deliverAt || waitFor) {
-      // Stash on the recipient; the scheduler delivers and drives it when the
-      // trigger fires (the due time or all awaited tasks landing, whichever
-      // first). Don't touch status or queue now — the recipient may be waiting
-      // (or even landed) until then. mutateTask avoids clobbering a concurrent
-      // run. Any attachments ride along until delivery (see applyDueMessages).
-      let targetTitle = task.title
-      await mutateTask(file, (t) => {
-        targetTitle = t.title
-        ;(t.scheduledMessages ??= []).push({
-          text: message,
-          deliverAt,
-          waitFor,
-          ...(attachments ? { attachments } : {}),
-          ...(from ? { from } : {}),
-          ...(notify ? { notify: true as const } : {}),
-        })
-      })
-      const actionAt = new Date().toISOString()
-      const trigger = waitFor
-        ? {
-            kind: 'awaiting' as const,
-            tasks: waitFor.map((waitId) => ({
-              id: waitId,
-              projectSlug: project.slug,
-            })),
-            ...(deliverAt ? { scheduledFor: deliverAt } : {}),
-          }
-        : { kind: 'scheduled' as const, scheduledFor: deliverAt! }
-      await recordPrincipalTaskAction(
-        principal,
-        project,
-        {
-          action: 'message',
-          target: {
-            id,
-            projectSlug: project.slug,
-            ...(targetTitle && targetTitle !== '…' ? { title: targetTitle } : {}),
-          },
-          trigger,
-          ...(sentText ? { text: sentText } : {}),
-        },
-        actionAt,
-      )
-      const updated = await readTask(project.dataDir, id)
-      return c.json(publicTask(updated ?? task))
-    }
+  // What an action record echoes back on the sender: their own words — the
+  // actor's timeline already knows who it is.
+  const sentText = actionText(rawMessage)
 
-    const now = new Date().toISOString()
-    // If a run is already in flight it will drain this message when it
-    // finishes; otherwise start a drainer to resume the session now.
+  // A `--date`/`--time` and/or `--after` send defers delivery; absent all,
+  // deliver now.
+  const sched = resolveSchedule(body)
+  if ('error' in sched) return c.json({ error: sched.error }, 400)
+  const awaited = await resolveAfter(project, body.after)
+  if ('error' in awaited) return c.json({ error: awaited.error }, 400)
+  const attached = await resolveAttachments(project, body.attachments)
+  if ('error' in attached) return c.json({ error: attached.error }, 400)
+  const attachments = attached.attachments.length
+    ? attached.attachments
+    : undefined
+  const deliverAt = sched.scheduledFor ?? undefined
+  const waitFor = awaited.waitFor.length ? awaited.waitFor : undefined
+
+  if (deliverAt || waitFor) {
+    // Stash on the recipient; the scheduler delivers and drives it when the
+    // trigger fires (the due time or all awaited tasks landing, whichever
+    // first). Don't touch status or queue now — the recipient may be waiting
+    // (or even landed) until then. mutateTask avoids clobbering a concurrent
+    // run. Any attachments ride along until delivery (see applyDueMessages).
     let targetTitle = task.title
-    await mutateThenDrive(project, id, (t) => {
+    await mutateTask(file, (t) => {
       targetTitle = t.title
-      const ownRide = hasOwnScheduledRide(t)
-      reviveRiding(t, now)
-      // A time that holds back queued work goes whoever sent the message: the
-      // message does that work now, and the time would only ride it again (a
-      // deferred launch would launch twice). Nothing is lost, so the woken turn
-      // is not told. A launch the message starts has nothing left to await
-      // either; on a task that has run, an `await` is a real dependency on
-      // sibling tasks that an unrelated message must not cancel.
-      //
-      // A ride the task scheduled for itself goes only for the human's message
-      // (or the task's own), which has moved the conversation past the moment
-      // it was scheduled for; the woken turn is told what it lost. A message
-      // from another task leaves it, and the woken turn is reminded of it
-      // (scheduledRideOf). The notice is stamped here rather than in
-      // recordStatusTransition because the paced case can't ride that funnel:
-      // riding↔paced isn't a crossing (both store as `riding`), so it returns
-      // early.
-      if (!ownRide) {
-        delete t.scheduledFor
-        if (!t.rides?.length) delete t.waitingFor
-      } else if (!from) clearScheduledTime(t)
-      pushUserItem(t, message, now, {
+      ;(t.scheduledMessages ??= []).push({
+        text: message,
+        deliverAt,
+        waitFor,
         ...(attachments ? { attachments } : {}),
         ...(from ? { from } : {}),
-        notify,
+        ...(notify ? { notify: true as const } : {}),
       })
-      t.queued = [...(t.queued ?? []), attributedPrompt({ text: message, from })]
-      // A fresh message is the user's new intent; drop any pending retry so its
-      // button doesn't linger over the revived conversation.
-      delete t.retry
-      // Reviving a wedged/landed task already withdrew its ask on the crossing
-      // above. This is for the case with no crossing to ride: an advisory
-      // `lander ask` left a question open on a task that never stopped riding,
-      // and answering it by just typing instead is the documented way out.
-      withdrawOpenAsks(t)
-      return true
     })
-
+    const actionAt = new Date().toISOString()
+    const trigger = waitFor
+      ? {
+          kind: 'awaiting' as const,
+          tasks: waitFor.map((waitId) => ({
+            id: waitId,
+            projectSlug: project.slug,
+          })),
+          ...(deliverAt ? { scheduledFor: deliverAt } : {}),
+        }
+      : { kind: 'scheduled' as const, scheduledFor: deliverAt! }
     await recordPrincipalTaskAction(
       principal,
       project,
@@ -3593,17 +3426,77 @@ app.post('/api/:project/tasks/:id/messages', async (c) => {
           projectSlug: project.slug,
           ...(targetTitle && targetTitle !== '…' ? { title: targetTitle } : {}),
         },
+        trigger,
         ...(sentText ? { text: sentText } : {}),
       },
-      now,
+      actionAt,
     )
-
     const updated = await readTask(project.dataDir, id)
     return c.json(publicTask(updated ?? task))
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
   }
-})
+
+  const now = new Date().toISOString()
+  // If a run is already in flight it will drain this message when it
+  // finishes; otherwise start a drainer to resume the session now.
+  let targetTitle = task.title
+  await mutateThenDrive(project, id, (t) => {
+    targetTitle = t.title
+    const ownRide = hasOwnScheduledRide(t)
+    reviveRiding(t, now)
+    // A time that holds back queued work goes whoever sent the message: the
+    // message does that work now, and the time would only ride it again (a
+    // deferred launch would launch twice). Nothing is lost, so the woken turn
+    // is not told. A launch the message starts has nothing left to await
+    // either; on a task that has run, an `await` is a real dependency on
+    // sibling tasks that an unrelated message must not cancel.
+    //
+    // A ride the task scheduled for itself goes only for the human's message
+    // (or the task's own), which has moved the conversation past the moment
+    // it was scheduled for; the woken turn is told what it lost. A message
+    // from another task leaves it, and the woken turn is reminded of it
+    // (scheduledRideOf). The notice is stamped here rather than in
+    // recordStatusTransition because the paced case can't ride that funnel:
+    // riding↔paced isn't a crossing (both store as `riding`), so it returns
+    // early.
+    if (!ownRide) {
+      delete t.scheduledFor
+      if (!t.rides?.length) delete t.waitingFor
+    } else if (!from) clearScheduledTime(t)
+    pushUserItem(t, message, now, {
+      ...(attachments ? { attachments } : {}),
+      ...(from ? { from } : {}),
+      notify,
+    })
+    t.queued = [...(t.queued ?? []), attributedPrompt({ text: message, from })]
+    // A fresh message is the user's new intent; drop any pending retry so its
+    // button doesn't linger over the revived conversation.
+    delete t.retry
+    // Reviving a wedged/landed task already withdrew its ask on the crossing
+    // above. This is for the case with no crossing to ride: an advisory
+    // `lander ask` left a question open on a task that never stopped riding,
+    // and answering it by just typing instead is the documented way out.
+    withdrawOpenAsks(t)
+    return true
+  })
+
+  await recordPrincipalTaskAction(
+    principal,
+    project,
+    {
+      action: 'message',
+      target: {
+        id,
+        projectSlug: project.slug,
+        ...(targetTitle && targetTitle !== '…' ? { title: targetTitle } : {}),
+      },
+      ...(sentText ? { text: sentText } : {}),
+    },
+    now,
+  )
+
+  const updated = await readTask(project.dataDir, id)
+  return c.json(publicTask(updated ?? task))
+}))
 
 // Raise an ask on a task: a stored question that, when task-blocking, wedges the
 // task until it's answered; when advisory (`blocking: 'none'`, `lander ask`) it
@@ -3612,84 +3505,75 @@ app.post('/api/:project/tasks/:id/messages', async (c) => {
 // self-initiated, so no run interrupt, exactly like `lander wedge`) or the UI
 // (mirror the task-attachment gate). Ride-blocking (`ride`) ships in the
 // vocabulary but 400s here until its behavior exists.
-app.post('/api/:project/tasks/:id/asks', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const file = path.join(project.dataDir, `${id}.json`)
-    if (!(await readTask(project.dataDir, id)))
-      return c.json({ error: await noSuchTask(project, id) }, 404)
+app.post(...taskRoute('/api/:project/tasks/:id/asks', async (c, { project, id, file }) => {
+  if (!(await readTask(project.dataDir, id)))
+    return c.json({ error: await noSuchTask(project, id) }, 404)
 
-    const principal = c.get('principal')
-    if (
-      principal.kind !== 'ui' &&
-      !isSelfPrincipal(principal, project, id)
+  const principal = c.get('principal')
+  if (
+    principal.kind !== 'ui' &&
+    !isSelfPrincipal(principal, project, id)
+  )
+    return c.json({ error: 'only the task itself may raise its asks' }, 403)
+
+  const body = await c.req.json<{
+    prompt?: unknown
+    form?: unknown
+    blocking?: unknown
+  }>()
+  // Prompt is optional: an agent wedge omits it (its own message is the
+  // question). Only the form is required.
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+  const formError = validateAskForm(body.form)
+  if (formError) return c.json({ error: formError }, 400)
+  const form = body.form as AskForm
+  // Task-blocking (`lander wedge --option`) and advisory (`lander ask`,
+  // blocking: 'none') asks are reachable; ride-blocking (long-poll) isn't
+  // implemented, so reject rather than store a shape whose behavior doesn't
+  // exist yet.
+  const blocking = body.blocking ?? 'task'
+  if (blocking !== 'task' && blocking !== 'none')
+    return c.json(
+      { error: `blocking: '${blocking}' is not implemented yet` },
+      400,
     )
-      return c.json({ error: 'only the task itself may raise its asks' }, 403)
 
-    const body = await c.req.json<{
-      prompt?: unknown
-      form?: unknown
-      blocking?: unknown
-    }>()
-    // Prompt is optional: an agent wedge omits it (its own message is the
-    // question). Only the form is required.
-    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
-    const formError = validateAskForm(body.form)
-    if (formError) return c.json({ error: formError }, 400)
-    const form = body.form as AskForm
-    // Task-blocking (`lander wedge --option`) and advisory (`lander ask`,
-    // blocking: 'none') asks are reachable; ride-blocking (long-poll) isn't
-    // implemented, so reject rather than store a shape whose behavior doesn't
-    // exist yet.
-    const blocking = body.blocking ?? 'task'
-    if (blocking !== 'task' && blocking !== 'none')
-      return c.json(
-        { error: `blocking: '${blocking}' is not implemented yet` },
-        400,
-      )
-
-    let created: Ask | undefined
-    await mutateTask(file, (t) => {
-      const at = new Date().toISOString()
-      const askId = nextAskId(t, Date.now())
-      // The last ask raised in a turn wins: a fresh ask supersedes any still open
-      // (the agent has no way to withdraw one to revise it). This also keeps the
-      // "at most one open ask" invariant the UI relies on. Mint the id first —
-      // withdrawing doesn't change the ask count, so the seq stays correct.
-      withdrawOpenAsks(t)
-      // A task-blocking ask wedges the task in the same write, recording the
-      // crossing so it surfaces in the timeline (decision 2). driveTask's finally
-      // only demotes riding→paced, so a wedge set here survives a self-post. A
-      // `none` ask leaves the status untouched — the task waits, nothing in the
-      // list — and only the create endpoint ever wedges, never un-wedges.
-      if (blocking === 'task') {
-        recordStatusTransition(t, 'wedged', at)
-        t.status = 'wedged'
-      }
-      t.updatedAt = at
-      // Agent-raised asks anchor to the ride that raised them, so the form
-      // renders as that turn's footer. Raised with no ride in flight (e.g. by
-      // the UI principal), the ask stands alone in the timeline instead.
-      const rideId = openRide(t)?.id
-      created = wireAsk(
-        createAsk(t, {
-          id: askId,
-          ...(prompt ? { prompt } : {}),
-          form,
-          blocking,
-          ...(rideId ? { rideId } : {}),
-          at,
-        }),
-      )
-    })
-    return c.json({ ask: created }, 201)
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
-  }
-})
+  let created: Ask | undefined
+  await mutateTask(file, (t) => {
+    const at = new Date().toISOString()
+    const askId = nextAskId(t, Date.now())
+    // The last ask raised in a turn wins: a fresh ask supersedes any still open
+    // (the agent has no way to withdraw one to revise it). This also keeps the
+    // "at most one open ask" invariant the UI relies on. Mint the id first —
+    // withdrawing doesn't change the ask count, so the seq stays correct.
+    withdrawOpenAsks(t)
+    // A task-blocking ask wedges the task in the same write, recording the
+    // crossing so it surfaces in the timeline (decision 2). driveTask's finally
+    // only demotes riding→paced, so a wedge set here survives a self-post. A
+    // `none` ask leaves the status untouched — the task waits, nothing in the
+    // list — and only the create endpoint ever wedges, never un-wedges.
+    if (blocking === 'task') {
+      recordStatusTransition(t, 'wedged', at)
+      t.status = 'wedged'
+    }
+    t.updatedAt = at
+    // Agent-raised asks anchor to the ride that raised them, so the form
+    // renders as that turn's footer. Raised with no ride in flight (e.g. by
+    // the UI principal), the ask stands alone in the timeline instead.
+    const rideId = openRide(t)?.id
+    created = wireAsk(
+      createAsk(t, {
+        id: askId,
+        ...(prompt ? { prompt } : {}),
+        form,
+        blocking,
+        ...(rideId ? { rideId } : {}),
+        at,
+      }),
+    )
+  })
+  return c.json({ ask: created }, 201)
+}))
 
 // Answer an ask (UI principal only — answering re-drives the session). Stamps the answer and un-wedges: a chosen option carrying a future
 // `at` stays wedged and schedules the delivery for then (via scheduledFor, drained
@@ -3697,179 +3581,152 @@ app.post('/api/:project/tasks/:id/asks', async (c) => {
 // now and the answer is delivered as a visible user message. An `origin: 'retry'`
 // ask delivers nothing of its own — the retry recovery, or a relaunch, composes
 // the turn.
-app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const askId = c.req.param('askId')
-    if (!(await readTask(project.dataDir, id)))
-      return c.json({ error: await noSuchTask(project, id) }, 404)
+app.post(...taskRoute('/api/:project/tasks/:id/asks/:askId/answer', async (c, { project, id }) => {
+  const askId = c.req.param('askId')
+  if (!(await readTask(project.dataDir, id)))
+    return c.json({ error: await noSuchTask(project, id) }, 404)
 
-    if (c.get('principal').kind !== 'ui')
-      return c.json({ error: 'not authorized to answer' }, 403)
+  if (c.get('principal').kind !== 'ui')
+    return c.json({ error: 'not authorized to answer' }, 403)
 
-    const body = await c.req.json<{ optionId?: unknown; text?: unknown }>()
-    const optionId = typeof body.optionId === 'string' ? body.optionId : undefined
-    const text = typeof body.text === 'string' ? body.text : undefined
+  const body = await c.req.json<{ optionId?: unknown; text?: unknown }>()
+  const optionId = typeof body.optionId === 'string' ? body.optionId : undefined
+  const text = typeof body.text === 'string' ? body.text : undefined
 
-    const now = new Date().toISOString()
-    let fail: { error: string; status: 404 | 409 | 400 } | undefined
-    await mutateThenDrive(project, id, (t) => {
-      // An open retry ask's relaunch option names a flow that has to still be
-      // provided now, not just when the ask was raised.
-      const target = askItems(t).find((a) => a.id === askId)
-      let relaunch =
-        target?.origin === 'retry' && target.state === 'open'
-          ? relaunchRetryOf(optionId)
-          : undefined
-      if (relaunch?.flow) {
-        const resolved = resolveNewTaskFlow(project.slug, relaunch.flow)
-        if ('error' in resolved) {
-          fail = { error: resolved.error, status: 400 }
-          return false
-        }
-        relaunch = { flow: resolved.flow }
-      }
-      const res = answerAsk(t, askId, { optionId, text, at: now })
-      if (!res.ok) {
-        fail = { error: res.error, status: res.status }
+  const now = new Date().toISOString()
+  let fail: { error: string; status: 404 | 409 | 400 } | undefined
+  await mutateThenDrive(project, id, (t) => {
+    // An open retry ask's relaunch option names a flow that has to still be
+    // provided now, not just when the ask was raised.
+    const target = askItems(t).find((a) => a.id === askId)
+    let relaunch =
+      target?.origin === 'retry' && target.state === 'open'
+        ? relaunchRetryOf(optionId)
+        : undefined
+    if (relaunch?.flow) {
+      const resolved = resolveNewTaskFlow(project.slug, relaunch.flow)
+      if ('error' in resolved) {
+        fail = { error: resolved.error, status: 400 }
         return false
       }
-      const ask = res.ask
-      const opt = chosenOption(ask)
-      const scheduleAt = opt?.at
-      const defer = !!scheduleAt && Date.parse(scheduleAt) > Date.now()
-      // A platform retry ask drives its own turn instead of a generic delivery:
-      // retry-now recovers from the `retry` stash immediately (a nudge or the
-      // prompts re-sent), retry-at-reset (a future option `at`) schedules that
-      // for then, and a relaunch option hands the failed turn to a fresh session.
-      if (ask.origin === 'retry') {
-        if (relaunch) {
-          applyRelaunch(t, relaunchBrief(t.id), now, relaunch)
-          withdrawOpenAsks(t)
-        } else applyRetryRecovery(t, { defer, resetsAt: scheduleAt, now })
-        return !defer
-      }
-      // Deliver the answer as a visible user message so it appears in the
-      // re-entry prompt; a plain answer's text is queued for the session.
-      const delivery = answerDelivery(ask)
-      if (delivery != null) {
-        pushUserItem(t, delivery, now)
-        t.queued = [...(t.queued ?? []), delivery]
-      }
-      if (defer && scheduleAt) {
-        // Scheduling is not an un-wedge: stay wedged (the moon shows via
-        // scheduledFor) until launchTask fires the wakeup and drains the
-        // queued delivery — mirrors the deferred retry exactly.
-        t.scheduledFor = scheduleAt
-        pushEventItem(
-          t,
-          { eventKind: 'scheduled', title: t.title, scheduledFor: scheduleAt },
-          now,
-        )
-        t.updatedAt = now
-        return false
-      }
-      reviveRiding(t, now)
-      return true
-    })
-    if (fail) return c.json({ error: fail.error }, fail.status)
+      relaunch = { flow: resolved.flow }
+    }
+    const res = answerAsk(t, askId, { optionId, text, at: now })
+    if (!res.ok) {
+      fail = { error: res.error, status: res.status }
+      return false
+    }
+    const ask = res.ask
+    const opt = chosenOption(ask)
+    const scheduleAt = opt?.at
+    const defer = !!scheduleAt && Date.parse(scheduleAt) > Date.now()
+    // A platform retry ask drives its own turn instead of a generic delivery:
+    // retry-now recovers from the `retry` stash immediately (a nudge or the
+    // prompts re-sent), retry-at-reset (a future option `at`) schedules that
+    // for then, and a relaunch option hands the failed turn to a fresh session.
+    if (ask.origin === 'retry') {
+      if (relaunch) {
+        applyRelaunch(t, relaunchBrief(t.id), now, relaunch)
+        withdrawOpenAsks(t)
+      } else applyRetryRecovery(t, { defer, resetsAt: scheduleAt, now })
+      return !defer
+    }
+    // Deliver the answer as a visible user message so it appears in the
+    // re-entry prompt; a plain answer's text is queued for the session.
+    const delivery = answerDelivery(ask)
+    if (delivery != null) {
+      pushUserItem(t, delivery, now)
+      t.queued = [...(t.queued ?? []), delivery]
+    }
+    if (defer && scheduleAt) {
+      // Scheduling is not an un-wedge: stay wedged (the moon shows via
+      // scheduledFor) until launchTask fires the wakeup and drains the
+      // queued delivery — mirrors the deferred retry exactly.
+      t.scheduledFor = scheduleAt
+      pushEventItem(
+        t,
+        { eventKind: 'scheduled', title: t.title, scheduledFor: scheduleAt },
+        now,
+      )
+      t.updatedAt = now
+      return false
+    }
+    reviveRiding(t, now)
+    return true
+  })
+  if (fail) return c.json({ error: fail.error }, fail.status)
 
-    const updated = await readTask(project.dataDir, id)
-    if (!updated) return c.json({ error: await noSuchTask(project, id) }, 404)
-    return c.json(publicTask(updated))
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
-  }
-})
+  const updated = await readTask(project.dataDir, id)
+  if (!updated) return c.json({ error: await noSuchTask(project, id) }, 404)
+  return c.json(publicTask(updated))
+}))
 
 // Grant a permission rule the agent was blocked on. scope "task" appends it to
 // this task's `allow` list; scope "project" asks the daemon to persist it in the
 // provider-specific project config. The rule comes from the popup's textarea, so
 // the user may have edited it before granting.
-app.post('/api/:project/tasks/:id/allow', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-    const file = path.join(project.dataDir, `${id}.json`)
+app.post(...taskRoute('/api/:project/tasks/:id/allow', async (c, { project, id, file }) => {
+  // Granting a tool rule widens what the agent can run, so it's the human's
+  // call: only the UI may do it. A task can't self-grant past its sandbox.
+  if (c.get('principal').kind !== 'ui')
+    return c.json({ error: 'not authorized to grant tool permissions' }, 403)
 
-    // Granting a tool rule widens what the agent can run, so it's the human's
-    // call: only the UI may do it. A task can't self-grant past its sandbox.
-    if (c.get('principal').kind !== 'ui')
-      return c.json({ error: 'not authorized to grant tool permissions' }, 403)
+  const body = await c.req.json<{ rule?: unknown; scope?: unknown }>()
+  const rule = typeof body.rule === 'string' ? body.rule.trim() : ''
+  const scope = body.scope === 'project' ? 'project' : 'task'
+  if (!rule) return c.json({ error: 'rule is required' }, 400)
 
-    const body = await c.req.json<{ rule?: unknown; scope?: unknown }>()
-    const rule = typeof body.rule === 'string' ? body.rule.trim() : ''
-    const scope = body.scope === 'project' ? 'project' : 'task'
-    if (!rule) return c.json({ error: 'rule is required' }, 400)
+  const task = await readTask(project.dataDir, id)
+  if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
+  const grantFlow = taskFlow(task)
 
-    const task = await readTask(project.dataDir, id)
-    if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-    const grantFlow = taskFlow(task)
-
-    if (scope === 'project') {
-      const result = await requestProjectGrant({
-        project: project.slug,
-        flow: grantFlow,
-        rule,
-      })
-      if (!result.ok)
-        return c.json(
-          { error: result.error ?? 'project grant failed' },
-          (result.status ?? 500) as ContentfulStatusCode,
-        )
-    } else {
-      if (!flowCaps(grantFlow).grants.task) {
-        return c.json(
-          {
-            error: `Task permission grants are not supported for ${grantFlow} tasks.`,
-          },
-          400,
-        )
-      }
-      try {
-        await mutateTask(file, (t) => {
-          const allow = (t.allow ??= [])
-          if (!allow.includes(rule)) allow.push(rule)
-        })
-      } catch {
-        return c.json({ error: await noSuchTask(project, id) }, 404)
-      }
+  if (scope === 'project') {
+    const result = await requestProjectGrant({
+      project: project.slug,
+      flow: grantFlow,
+      rule,
+    })
+    if (!result.ok)
+      return c.json(
+        { error: result.error ?? 'project grant failed' },
+        (result.status ?? 500) as ContentfulStatusCode,
+      )
+  } else {
+    if (!flowCaps(grantFlow).grants.task) {
+      return c.json(
+        {
+          error: `Task permission grants are not supported for ${grantFlow} tasks.`,
+        },
+        400,
+      )
     }
-    return c.json({ ok: true, rule, scope })
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
+    try {
+      await mutateTask(file, (t) => {
+        const allow = (t.allow ??= [])
+        if (!allow.includes(rule)) allow.push(rule)
+      })
+    } catch {
+      return c.json({ error: await noSuchTask(project, id) }, 404)
+    }
   }
-})
+  return c.json({ ok: true, rule, scope })
+}))
 
 // Harmless view-state, so any authenticated caller may update it.
-app.post('/api/:project/tasks/:id/seen', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
+app.post(...taskRoute('/api/:project/tasks/:id/seen', async (c, { project, id }) => {
+  const body = await c.req.json<{ at?: unknown; all?: unknown }>()
+  const at = typeof body.at === 'string' ? body.at : ''
+  const all = body.all === true
+  if (!at && !all) return c.json({ error: 'at is required' }, 400)
 
-    const body = await c.req.json<{ at?: unknown; all?: unknown }>()
-    const at = typeof body.at === 'string' ? body.at : ''
-    const all = body.all === true
-    if (!at && !all) return c.json({ error: 'at is required' }, 400)
-
-    const updated = await mutateTaskInPools(project, id, (t) => {
-      const stamps = all ? readStamps(t) : null
-      const marker = stamps ? readThroughOf(stamps, stamps.length) : at
-      if (marker > (t.readThrough ?? '')) t.readThrough = marker
-    })
-    if (!updated) return c.json({ error: noTask(id) }, 404)
-    return c.json(publicTask(updated))
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
-  }
-})
+  const updated = await mutateTaskInPools(project, id, (t) => {
+    const stamps = all ? readStamps(t) : null
+    const marker = stamps ? readThroughOf(stamps, stamps.length) : at
+    if (marker > (t.readThrough ?? '')) t.readThrough = marker
+  })
+  if (!updated) return c.json({ error: noTask(id) }, 404)
+  return c.json(publicTask(updated))
+}))
 
 // Mark a task unread, re-showing its unseen-update dot in the UI: set
 // `readThrough` back to the given `at` (the client picks it — it owns what an
@@ -3877,51 +3734,33 @@ app.post('/api/:project/tasks/:id/seen', async (c) => {
 // next /seen call advances the marker forward as the viewer reads. Unlike /seen
 // this deliberately moves the marker backwards, so it sets unconditionally.
 // Harmless view-state, so any authenticated caller may update it.
-app.post('/api/:project/tasks/:id/unread', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-
-    const body = await c.req.json<{ at?: unknown }>().catch(() => ({}))
-    const at =
-      'at' in body && typeof body.at === 'string' ? body.at : ''
-    const updated = await mutateTaskInPools(project, id, (t) => {
-        t.readThrough = at
-      })
-    if (!updated) return c.json({ error: noTask(id) }, 404)
-    return c.json(publicTask(updated))
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
-  }
-})
+app.post(...taskRoute('/api/:project/tasks/:id/unread', async (c, { project, id }) => {
+  const body = await c.req.json<{ at?: unknown }>().catch(() => ({}))
+  const at =
+    'at' in body && typeof body.at === 'string' ? body.at : ''
+  const updated = await mutateTaskInPools(project, id, (t) => {
+      t.readThrough = at
+    })
+  if (!updated) return c.json({ error: noTask(id) }, 404)
+  return c.json(publicTask(updated))
+}))
 
 // Star or unstar a task, active or archived. Harmless view-state, so any
 // authenticated caller may update it.
-app.post('/api/:project/tasks/:id/star', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  try {
-    const id = c.req.param('id')
-    if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
-
-    const body = await c.req
-      .json<{ starred?: unknown } | null>()
-      .catch(() => null)
-    const starred = body?.starred
-    if (typeof starred !== 'boolean')
-      return c.json({ error: 'starred must be true or false' }, 400)
-    const updated = await mutateTaskInPools(project, id, (t) => {
-      if (starred) t.starred = true
-      else delete t.starred
-    })
-    if (!updated) return c.json({ error: noTask(id) }, 404)
-    return c.json(publicTask(updated))
-  } catch (e) {
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500)
-  }
-})
+app.post(...taskRoute('/api/:project/tasks/:id/star', async (c, { project, id }) => {
+  const body = await c.req
+    .json<{ starred?: unknown } | null>()
+    .catch(() => null)
+  const starred = body?.starred
+  if (typeof starred !== 'boolean')
+    return c.json({ error: 'starred must be true or false' }, 400)
+  const updated = await mutateTaskInPools(project, id, (t) => {
+    if (starred) t.starred = true
+    else delete t.starred
+  })
+  if (!updated) return c.json({ error: noTask(id) }, 404)
+  return c.json(publicTask(updated))
+}))
 
 // On boot, recover tasks the previous process left mid-flight so they aren't
 // stranded. Nothing in this fresh process is driving them yet (the in-memory
