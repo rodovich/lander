@@ -2276,6 +2276,17 @@ async function noSuchTask(project: Project, id: string): Promise<string> {
   return (await readTask(project.archiveDir, id)) ? `task ${id} is archived` : noTask(id)
 }
 
+async function replyWithTask(
+  c: Pick<Context, 'json'>,
+  project: Project,
+  id: string,
+  extra: object = {},
+): Promise<Response> {
+  const task = await readTask(project.dataDir, id)
+  if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
+  return c.json({ ...publicTask(task), ...extra })
+}
+
 // Validate an `after` body field (`--after`): the ids a task or a scheduled
 // message waits on. Each must be a real task in this project, because a missing
 // id counts as landed, so a typo would wake the waiter at once.
@@ -2754,8 +2765,7 @@ app.patch(...taskRoute('/api/:project/tasks/:id', async (c, { project, id, file 
     void endManagedTasks(project, id)
   }
 
-  const updated = await readTask(project.dataDir, id)
-  return c.json(publicTask(updated ?? task))
+  return replyWithTask(c, project, id)
 }))
 
 // Launch a scheduled task immediately, ahead of its scheduled time (the UI's
@@ -2771,9 +2781,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/launch', async (c, { project, id 
   })
   if (!launched)
     return c.json({ error: 'task is not scheduled' }, 409)
-  const task = await readTask(project.dataDir, id)
-  if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-  return c.json(publicTask(task))
+  return replyWithTask(c, project, id)
 }))
 
 // Schedule a ride so the task rides again when a trigger fires (`lander ride`).
@@ -2829,9 +2837,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/ride', async (c, { project, id, f
       clearPendingTriggers(t)
       t.updatedAt = new Date().toISOString()
     })
-    const task = await readTask(project.dataDir, id)
-    if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-    return c.json({ ...publicTask(task), cleared })
+    return replyWithTask(c, project, id, { cleared })
   }
 
   if (body.watch != null) {
@@ -2869,12 +2875,11 @@ app.post(...taskRoute('/api/:project/tasks/:id/ride', async (c, { project, id, f
       t.updatedAt = armedAt
     })
     if (landed) return c.json({ error: 'the task landed; no watch armed' }, 409)
-    const armed = await readTask(project.dataDir, id)
-    if (!armed) return c.json({ error: await noSuchTask(project, id) }, 404)
-    return c.json(
-      outcome.kind === 'fired'
-        ? { ...publicTask(armed), fired: true, message: outcome.message }
-        : publicTask(armed),
+    return replyWithTask(
+      c,
+      project,
+      id,
+      outcome.kind === 'fired' ? { fired: true, message: outcome.message } : {},
     )
   }
 
@@ -2920,9 +2925,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/ride', async (c, { project, id, f
     t.status = 'riding'
     t.updatedAt = at
   })
-  const task = await readTask(project.dataDir, id)
-  if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-  return c.json(publicTask(task))
+  return replyWithTask(c, project, id)
 }))
 
 // Relaunch the current task under a fresh provider session, keeping the same
@@ -2996,9 +2999,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/relaunch', async (c, { project, i
       else delete t.scheduledMessages
       t.updatedAt = new Date().toISOString()
     })
-    const task = await readTask(project.dataDir, id)
-    if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-    return c.json({ ...publicTask(task), cleared })
+    return replyWithTask(c, project, id, { cleared })
   }
 
   const rawMessage = typeof body.message === 'string' ? body.message : ''
@@ -3036,9 +3037,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/relaunch', async (c, { project, i
     await mutateTask(file, (t) => {
       armScheduledRelaunch(t, { text: rawMessage, deliverAt, waitFor, repeat, flow }, at)
     })
-    const armed = await readTask(project.dataDir, id)
-    if (!armed) return c.json({ error: await noSuchTask(project, id) }, 404)
-    return c.json(publicTask(armed))
+    return replyWithTask(c, project, id)
   }
 
   // Immediate (A): seal now and queue the message for the fresh session. A
@@ -3058,10 +3057,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/relaunch', async (c, { project, i
     withdrawOpenAsks(t)
     return true
   })
-
-  const updated = await readTask(project.dataDir, id)
-  if (!updated) return c.json({ error: await noSuchTask(project, id) }, 404)
-  return c.json(publicTask(updated))
+  return replyWithTask(c, project, id)
 }))
 
 // Whether a path is the project root or lives under it (a subdir, or a worktree
@@ -3109,9 +3105,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/cwd', async (c, { project, id, fi
     if (sealed?.flow && sealed.flow !== taskFlow(t)) return
     t.cwd = cwd
   })
-  const task = await readTask(project.dataDir, id)
-  if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
-  return c.json(publicTask(task))
+  return replyWithTask(c, project, id)
 }))
 
 async function moveTask(
@@ -3307,8 +3301,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/retitle', async (c, { project, id
     }
     t.title = next
   })
-  const updated = await readTask(project.dataDir, id)
-  return c.json(publicTask(updated ?? task))
+  return replyWithTask(c, project, id)
 }))
 
 const composed = createComposedStore()
@@ -3431,8 +3424,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/messages', async (c, { project, i
       },
       actionAt,
     )
-    const updated = await readTask(project.dataDir, id)
-    return c.json(publicTask(updated ?? task))
+    return replyWithTask(c, project, id)
   }
 
   const now = new Date().toISOString()
@@ -3493,9 +3485,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/messages', async (c, { project, i
     },
     now,
   )
-
-  const updated = await readTask(project.dataDir, id)
-  return c.json(publicTask(updated ?? task))
+  return replyWithTask(c, project, id)
 }))
 
 // Raise an ask on a task: a stored question that, when task-blocking, wedges the
@@ -3655,10 +3645,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/asks/:askId/answer', async (c, { 
     return true
   })
   if (fail) return c.json({ error: fail.error }, fail.status)
-
-  const updated = await readTask(project.dataDir, id)
-  if (!updated) return c.json({ error: await noSuchTask(project, id) }, 404)
-  return c.json(publicTask(updated))
+  return replyWithTask(c, project, id)
 }))
 
 // Grant a permission rule the agent was blocked on. scope "task" appends it to
