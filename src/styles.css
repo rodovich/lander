@@ -20,7 +20,7 @@ body,
 body {
   background: var(--bg);
   color: var(--fg);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  font-family: var(--font-ui);
   font-size: 14px;
 }
 
@@ -112,7 +112,7 @@ body.embed-preview-page {
 
 .action-button:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--riding);
+  box-shadow: var(--focus-ring);
 }
 
 .action-button:disabled {
@@ -163,7 +163,7 @@ body.embed-preview-page {
 
 .segmented-option:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--riding);
+  box-shadow: var(--focus-ring);
 }
 
 /* ---- left column ---- */
@@ -210,7 +210,7 @@ body.embed-preview-page {
 
 .task-search:focus {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--riding);
+  box-shadow: var(--focus-ring);
 }
 
 .task-list {
@@ -243,6 +243,21 @@ body.embed-preview-page {
    the gap shows between sections. The first section needs no leading gap. */
 .task-section-anchor:not(.first) {
   margin-top: 16px;
+}
+
+/* A status's own color, which the status-tinted rules read. Paced and unknown
+   statuses set none, so a rule that reads it either names a fallback or
+   matches only these three. */
+.wedged {
+  --tone: var(--wedged);
+}
+
+.riding {
+  --tone: var(--riding);
+}
+
+.landed {
+  --tone: var(--landed);
 }
 
 /* Section headers interleaved into the list. Both stick while scrolling: the
@@ -309,25 +324,16 @@ body.embed-preview-page {
   right: 10px;
 }
 
-.task-group-header.status.wedged {
-  color: var(--wedged);
+.task-group-header.status:is(.wedged, .riding, .landed) {
+  color: var(--tone);
 }
 
-.task-group-header.status.riding {
-  color: var(--riding);
-}
-
-.task-group-header.status.paced {
+.task-group-header.status:is(.paced, .starred) {
   color: var(--muted);
-}
-
-.task-group-header.status.landed {
-  color: var(--landed);
 }
 
 .task-group-header.status.starred {
   gap: 5px;
-  color: var(--muted);
 }
 
 /* 29px tall (8px + 13px line + 8px): the date subheader owns its full visual band
@@ -340,21 +346,7 @@ body.embed-preview-page {
   padding: 8px 16px;
   font-size: 11px;
   line-height: 13px;
-  color: var(--muted);
-}
-
-/* The date subheader echoes its status color (a step down in size from the
-   status header keeps the hierarchy). Paced/unknown stay muted. */
-.task-group-header.date.wedged {
-  color: var(--wedged);
-}
-
-.task-group-header.date.riding {
-  color: var(--riding);
-}
-
-.task-group-header.date.landed {
-  color: var(--landed);
+  color: var(--tone, var(--muted));
 }
 
 /* The header→tasks divider rides on the header (border, not a separate row), so
@@ -404,16 +396,8 @@ body.embed-preview-page {
   background: var(--bg-tinted);
 }
 
-.task-item.wedged:hover {
-  background: color-mix(in srgb, var(--wedged) 8%, transparent);
-}
-
-.task-item.riding:hover {
-  background: color-mix(in srgb, var(--riding) 8%, transparent);
-}
-
-.task-item.landed:hover {
-  background: color-mix(in srgb, var(--landed) 8%, transparent);
+.task-item:is(.wedged, .riding, .landed):hover {
+  background: color-mix(in srgb, var(--tone) 8%, transparent);
 }
 
 .task-item:focus {
@@ -424,19 +408,7 @@ body.embed-preview-page {
    to muted), matching the hover and selected tints below. */
 .task-item:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--muted);
-}
-
-.task-item.wedged:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--wedged);
-}
-
-.task-item.riding:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--riding);
-}
-
-.task-item.landed:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--landed);
+  box-shadow: inset 0 0 0 2px var(--tone, var(--muted));
 }
 
 /* A selected row is washed with a tint of its own status color (paced and
@@ -445,16 +417,8 @@ body.embed-preview-page {
   background: var(--selected);
 }
 
-.task-item.selected.wedged {
-  background: color-mix(in srgb, var(--wedged) 14%, transparent);
-}
-
-.task-item.selected.riding {
-  background: color-mix(in srgb, var(--riding) 14%, transparent);
-}
-
-.task-item.selected.landed {
-  background: color-mix(in srgb, var(--landed) 14%, transparent);
+.task-item.selected:is(.wedged, .riding, .landed) {
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
 }
 
 /* Task name and its project leaf share a row; the project keeps its full
@@ -488,7 +452,7 @@ body.embed-preview-page {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--muted);
+  background: var(--tone, var(--muted));
 }
 
 /* A Starred-section row: one line, centered on the kebab. */
@@ -506,18 +470,6 @@ body.embed-preview-page {
   flex-shrink: 0;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-}
-
-.task-item.wedged .unseen-dot {
-  background: var(--wedged);
-}
-
-.task-item.riding .unseen-dot {
-  background: var(--riding);
-}
-
-.task-item.landed .unseen-dot {
-  background: var(--landed);
 }
 
 /* A secondary row nested under a list row (a task's search matches): one
@@ -684,7 +636,8 @@ body.embed-preview-page {
 
 /* Each action wears the color its status carries elsewhere (status pills,
    timeline labels): launch matches the riding color, since launching sets the
-   task riding. Archive/restore aren't statuses — both muted. */
+   task riding, and the moves to paced are muted, as are the actions that
+   aren't statuses. */
 .task-menu-item-launch {
   color: var(--riding);
 }
@@ -693,32 +646,18 @@ body.embed-preview-page {
   color: var(--wedged);
 }
 
-.task-menu-item-unwedge,
-.task-menu-item-pace,
-.task-menu-item-unland {
-  color: var(--muted);
-}
-
 .task-menu-item-land {
   color: var(--landed);
 }
 
-/* Star, copy-ID and mark-unread aren't statuses either — muted, alongside
-   archive/restore. */
+.task-menu-item-unwedge,
+.task-menu-item-pace,
+.task-menu-item-unland,
 .task-menu-item-star,
 .task-menu-item-unstar,
-.task-menu-item-copyId {
-  color: var(--muted);
-}
-
-.task-menu-item-markUnread {
-  color: var(--muted);
-}
-
-.task-menu-item-archive {
-  color: var(--muted);
-}
-
+.task-menu-item-copyId,
+.task-menu-item-markUnread,
+.task-menu-item-archive,
 .task-menu-item-restore {
   color: var(--muted);
 }
@@ -790,7 +729,7 @@ body.embed-preview-page {
 
 .filter-menu-trigger:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--riding);
+  box-shadow: var(--focus-ring);
 }
 
 .filter-menu-item {
@@ -828,21 +767,13 @@ body.embed-preview-page {
   cursor: default;
 }
 
-.task-status.wedged {
-  color: var(--wedged);
-}
-
-.task-status.riding {
-  color: var(--riding);
+.task-status:is(.wedged, .landed) {
+  color: var(--tone);
 }
 
 /* The quiet default once a turn finishes — neither blocked nor done. */
 .task-status.paced {
   color: var(--muted);
-}
-
-.task-status.landed {
-  color: var(--landed);
 }
 
 /* The per-status count row under the filter dropdown. Each entry wears its
@@ -861,7 +792,7 @@ body.embed-preview-page {
 
 /* Rendered as a button so a click scrolls its status section to the top. */
 .task-count {
-  color: var(--muted);
+  color: var(--tone, var(--muted));
   text-transform: uppercase;
   letter-spacing: 0.03em;
   border: none;
@@ -882,22 +813,6 @@ body.embed-preview-page {
 
 .task-count-num {
   font-weight: 600;
-}
-
-.task-count.wedged {
-  color: var(--wedged);
-}
-
-.task-count.riding {
-  color: var(--riding);
-}
-
-.task-count.paced {
-  color: var(--muted);
-}
-
-.task-count.landed {
-  color: var(--landed);
 }
 
 .task-count.starred {
@@ -943,37 +858,31 @@ body.embed-preview-page {
   color: var(--muted);
 }
 
-.new-task input,
+/* The message textarea fills the resizable form; the handle above resizes it,
+   so it flexes to fill the leftover height and has no resize grip of its own. */
 .new-task textarea {
+  flex: 1;
+  min-height: 0;
   font: inherit;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg);
   color: var(--fg);
-  resize: vertical;
-}
-
-/* The message textarea fills the resizable form; the handle above resizes it,
-   so it flexes to fill the leftover height and drops its own resize grip. */
-.new-task textarea {
-  flex: 1;
-  min-height: 0;
   resize: none;
 }
 
-.new-task input:focus,
 .new-task textarea:focus {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--riding);
+  box-shadow: var(--focus-ring);
 }
 
 /* Each whole composer panel is a drop target. Use the focus accent plus a light
    tint so its full drop area stays obvious while crossing nested controls. */
 .new-task.file-drop-active,
 .composer-bar.file-drop-active {
-  box-shadow: inset 0 0 0 2px var(--riding);
-  background: rgba(102, 68, 238, 0.06);
+  box-shadow: var(--focus-ring);
+  background: color-mix(in srgb, var(--riding) 6%, transparent);
 }
 
 .new-task .launch-btn {
@@ -1497,7 +1406,7 @@ body.embed-preview-page {
 
 .icon-button:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--riding);
+  box-shadow: var(--focus-ring);
 }
 
 .icon-button:disabled {
@@ -1541,7 +1450,7 @@ body.embed-preview-page {
 
 .title-input:focus {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--riding);
+  box-shadow: var(--focus-ring);
 }
 
 .detail-meta {
@@ -1582,16 +1491,10 @@ body.embed-preview-page {
   font-weight: 600;
 }
 
-/* The list layout stacks the time under the status with a small offset; in
-   the header's single row that offset would knock it out of line. */
 .task-watch {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-
-.detail-meta .task-time {
-  margin-top: 0;
 }
 
 .detail-meta > * {
@@ -1645,14 +1548,10 @@ body.embed-preview-page {
   min-width: 0;
 }
 
-/* The negative margin keeps the text flush with the title above while the
-   hover tint gets its padding. */
-.checkout-chip {
+.checkout-chip,
+.subtasks-chip {
   display: inline-flex;
-  align-items: baseline;
   gap: 6px;
-  max-width: calc(100% + 12px);
-  margin: 0 -6px;
   padding: 2px 6px;
   border: none;
   border-radius: 4px;
@@ -1660,25 +1559,35 @@ body.embed-preview-page {
   color: var(--muted);
   font: inherit;
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.checkout-chip:hover,
+.checkout-chip[aria-expanded='true'],
+.subtasks-chip:hover,
+.subtasks-chip[aria-expanded='true'] {
+  background: var(--selected);
+}
+
+/* The negative margin keeps the text flush with the title above while the
+   hover tint gets its padding. */
+.checkout-chip {
+  align-items: baseline;
+  max-width: calc(100% + 12px);
+  margin: 0 -6px;
+  font-variant-numeric: tabular-nums;
 }
 
 .checkout-chip > svg {
   align-self: center;
 }
 
-.checkout-chip:hover,
-.checkout-chip[aria-expanded='true'] {
-  background: var(--selected);
-}
-
 .checkout-branch {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-family: ui-monospace, Menlo, monospace;
+  font-family: var(--font-mono);
 }
 
 .diffstat-added {
@@ -1729,7 +1638,7 @@ body.embed-preview-page {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
 }
 
@@ -1784,18 +1693,7 @@ body.embed-preview-page {
 /* The tasks a task manages: a chip on its list row and in its header's meta
    row, opening a menu that lists them. */
 .subtasks-chip {
-  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 6px;
-  border: none;
-  border-radius: 4px;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
 }
 
 /* The header's meta row spaces its text 12px apart; the chip's padding comes
@@ -1804,14 +1702,9 @@ body.embed-preview-page {
   margin: 0 -6px;
 }
 
-.subtasks-chip:hover,
-.subtasks-chip[aria-expanded='true'] {
-  background: var(--selected);
-}
-
 .subtasks-chip:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--riding);
+  box-shadow: var(--focus-ring);
 }
 
 .subtasks-popup {
@@ -1908,12 +1801,16 @@ body.embed-preview-page {
   padding-right: var(--copy-gutter);
 }
 
-.message-text-copy {
+.message-text-copy,
+.block-copy {
   position: absolute;
-  top: 0;
-  right: 0;
   opacity: 0;
   transition: opacity 0.15s, background 0.15s;
+}
+
+.message-text-copy {
+  top: 0;
+  right: 0;
 }
 
 .message-text-wrap:hover .message-text-copy {
@@ -2049,7 +1946,7 @@ body.embed-preview-page {
 }
 
 .message-text code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 0.9em;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -2075,11 +1972,8 @@ body.embed-preview-page {
 }
 
 .block-copy {
-  position: absolute;
   top: 6px;
   right: 6px;
-  opacity: 0;
-  transition: opacity 0.15s, background 0.15s;
 }
 
 /* A quote's or table's button sits in the block's top-right corner, in a
@@ -2155,26 +2049,15 @@ a.task-mention:hover,
   background: color-mix(in srgb, var(--riding) 20%, transparent);
 }
 
-a.task-mention.wedged,
-.timeline-note-link.wedged {
-  background: color-mix(in srgb, var(--wedged) 12%, transparent);
-  color: var(--wedged);
+a.task-mention:is(.wedged, .landed),
+.timeline-note-link:is(.wedged, .landed) {
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  color: var(--tone);
 }
 
-a.task-mention.wedged:hover,
-.timeline-note-link.wedged:hover {
-  background: color-mix(in srgb, var(--wedged) 20%, transparent);
-}
-
-a.task-mention.landed,
-.timeline-note-link.landed {
-  background: color-mix(in srgb, var(--landed) 12%, transparent);
-  color: var(--landed);
-}
-
-a.task-mention.landed:hover,
-.timeline-note-link.landed:hover {
-  background: color-mix(in srgb, var(--landed) 20%, transparent);
+a.task-mention:is(.wedged, .landed):hover,
+.timeline-note-link:is(.wedged, .landed):hover {
+  background: color-mix(in srgb, var(--tone) 20%, transparent);
 }
 
 a.task-mention.paced,
@@ -2348,14 +2231,9 @@ a.task-mention.paced:hover,
   color: var(--riding);
 }
 
-/* Same color as the "wedged" status pill. */
-.timeline-note-label.wedged {
-  color: var(--wedged);
-}
-
-/* Same color as the "landed" status pill. */
-.timeline-note-label.landed {
-  color: var(--landed);
+/* Same color as the "wedged" or "landed" status pill. */
+.timeline-note-label:is(.wedged, .landed) {
+  color: var(--tone);
 }
 
 /* Same muted tone as the "paced" status pill — a scheduled task is paced. */
@@ -2553,7 +2431,7 @@ a.task-mention.paced:hover,
    how the main trace mixes prose and mono tool output. An absolute size (not em)
    keeps a sub-subagent's trace from compounding the reduction. */
 .sub-steps {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  font-family: var(--font-ui);
   font-size: 14px;
 }
 
@@ -2562,7 +2440,7 @@ a.task-mention.paced:hover,
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 0.85em;
 }
 
@@ -2719,7 +2597,7 @@ a.task-mention.paced:hover,
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  font-family: var(--font-ui);
   font-size: 13px;
 }
 
@@ -2762,7 +2640,7 @@ a.task-mention.paced:hover,
 .rule-row-input {
   flex: 1;
   min-width: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   text-align: left;
   padding: 5px 8px;
@@ -2818,7 +2696,7 @@ a.task-mention.paced:hover,
 
 .rule-row-input:focus {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--riding);
+  box-shadow: var(--focus-ring);
 }
 
 /* The checkmark that replaces the kebab once a row is granted, keeping the popup
@@ -2831,7 +2709,7 @@ a.task-mention.paced:hover,
 }
 
 .step-result {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 0.8em;
   color: var(--muted);
   padding-left: 8px;
@@ -2997,7 +2875,7 @@ body.resizing-row {
 
 .composer:focus {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--riding);
+  box-shadow: var(--focus-ring);
 }
 
 .composer:disabled {

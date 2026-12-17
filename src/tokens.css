@@ -19,6 +19,9 @@
   --wedged: #dd6644;
   --landed: #229966;
   --riding: #6644ee;
+  --focus-ring: inset 0 0 0 2px var(--riding);
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 @keyframes spin {
