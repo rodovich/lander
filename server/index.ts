@@ -11,7 +11,6 @@ import {
   stat,
 } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import {
   applyUpdate,
   applyDone,
@@ -48,17 +47,8 @@ import type {
   TelemetryItem,
   WatcherOutcome,
 } from './protocol'
-import {
-  newestFirst,
-  readTaskEntries,
-  retainedProjection,
-  readTask as readTaskStore,
-  writeTask as writeTaskStore,
-  mutateTask as mutateTaskStore,
-  observeWrites,
-  withMutationLock,
-} from './store'
-import { parseProjects, type Project } from './projects'
+import { newestFirst, retainedProjection, withMutationLock } from './store'
+import type { Project } from './projects'
 import { conversationText } from '../shared/conversationText'
 import { readStamps, readThroughOf } from '../shared/readMarker'
 import {
@@ -112,7 +102,7 @@ import {
 } from './tasks'
 import { actionText, recordTaskAction } from './task-actions'
 import { TASK_ID, taskKey } from './task-identity'
-import { TaskLinkIndex, etagMatches } from './task-links'
+import { etagMatches } from './task-links'
 import { searchTasks } from './task-search'
 import {
   conversationIndex,
@@ -156,33 +146,24 @@ import {
   type Notice,
 } from './managed'
 import type { Task } from './task-record'
-
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const LANDER_BIN_DIR = path.join(ROOT, 'bin')
-
-// Everything this installation persists — per-project task dirs, the UI token —
-// lives under here. ./data in the checkout normally; LANDER_DATA_ROOT moves it,
-// which is how the test suite keeps its scratch project out of the developer's
-// live data dir (the suite recursively deletes its own root at teardown, and an
-// interrupted run would otherwise strand a task dir inside the repo).
-const DATA_ROOT = process.env.LANDER_DATA_ROOT
-  ? path.resolve(process.env.LANDER_DATA_ROOT)
-  : path.join(ROOT, 'data')
-
-const PROJECTS = parseProjects(DATA_ROOT, process.env, process.cwd())
-// Which bundled watchers the user has switched on (see watchers.ts).
-const WATCHERS_FILE = path.join(DATA_ROOT, 'watchers.json')
-const PROJECT_BY_SLUG = new Map<string, Project>(
-  PROJECTS.map((p) => [p.slug, p]),
-)
-// Daemon split: runs are driven by the host
-// daemon over a WebSocket — the server holds task state, drives the queue, and
-// serves the API/UI, but never spawns a process, touches a pid, or parses
-// stream-json. The daemon authenticates its WS upgrade with DAEMON_TOKEN.
-const DAEMON_TOKEN =
-  process.env.LANDER_DAEMON_TOKEN?.trim() ||
-  process.env.LANDER_UI_TOKEN?.trim() ||
-  ''
+import {
+  DAEMON_TOKEN,
+  DATA_ROOT,
+  LANDER_BIN_DIR,
+  PROJECTS,
+  PROJECT_BY_SLUG,
+  WATCHERS_FILE,
+  port,
+} from './config'
+import {
+  mutateTask,
+  mutateTaskInPools,
+  readListed,
+  readTask,
+  readTasks,
+  taskLinkIndex,
+  writeTask,
+} from './task-store'
 
 // A task's id: a short, URL-safe nanoid-style token, distinct from the provider
 // session id (see Task.sessionId). Chars are drawn from
@@ -197,63 +178,6 @@ function newTaskId(): string {
   for (let i = 0; i < bytes.length; i++) id += ID_ALPHABET[bytes[i] & 63]
   return id
 }
-
-// Bind the generic task store (server/store.ts) to the concrete Task type, so
-// the rest of the server keeps the same typed call sites.
-const isListable = (id: string, record: Task) =>
-  TASK_ID.test(id) && (record.id === undefined || record.id === id)
-const readTasks = async (dataDir: string) =>
-  (await readTaskEntries<Task>(dataDir))
-    .filter(({ id, record }) => isListable(id, record))
-    .map(({ id, record }) => ({ ...record, id }))
-const readListed = retainedProjection((record, id) => {
-  const task = record as Task
-  if (!isListable(id, task)) return null
-  return { summary: taskSummary({ ...task, id }), index: conversationIndex(task) }
-})
-const readTask = (dataDir: string, id: string) => readTaskStore<Task>(dataDir, id)
-const writeTask = (file: string, task: Task) => writeTaskStore(file, task)
-const taskLocation = (file: string) => {
-  const dir = path.dirname(file)
-  const project = PROJECTS.find((p) => dir === p.dataDir || dir === p.archiveDir)
-  return project ? { project, id: path.basename(file, '.json') } : null
-}
-const mutateTask = (
-  file: string,
-  fn: (task: Task) => void,
-  afterCommit?: (task: Task) => void,
-) => {
-  const loc = taskLocation(file)
-  if (!loc) return Promise.reject(new Error(`not a task file in any project: ${file}`))
-  return mutateTaskStore(file, fn, {
-    key: taskKey(loc.project.slug, loc.id),
-    ...(afterCommit ? { afterCommit } : {}),
-  })
-}
-
-async function mutateTaskInPools(
-  project: Project,
-  id: string,
-  fn: (task: Task) => void,
-): Promise<Task | null> {
-  return withMutationLock(taskKey(project.slug, id), async () => {
-    const active = await readTask(project.dataDir, id)
-    const archived = await readTask(project.archiveDir, id)
-    if (active && archived)
-      throw new Error(`task exists in both active and archive pools: ${id}`)
-    const task = active ?? archived
-    if (!task) return null
-    fn(task)
-    await writeTask(
-      path.join(active ? project.dataDir : project.archiveDir, `${id}.json`),
-      task,
-    )
-    return { ...task, ...(archived ? { archived: true } : {}) }
-  })
-}
-
-const taskLinkIndex = new TaskLinkIndex(PROJECTS)
-observeWrites((file, value) => taskLinkIndex.observeWrite(file, value))
 
 async function setTitle(
   dataDir: string,
@@ -3659,7 +3583,6 @@ export async function recoverQueues(): Promise<void> {
   }
 }
 
-const port = Number(process.env.PORT ?? 6181)
 if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
   // Before the boot work below, so a slow boot shows up as a blocked loop.
   writeSlowLine = fileWriter(path.join(DATA_ROOT, 'logs', 'slow.log'))

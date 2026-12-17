@@ -1,0 +1,74 @@
+import path from 'node:path'
+import {
+  readTaskEntries,
+  retainedProjection,
+  readTask as readTaskStore,
+  writeTask as writeTaskStore,
+  mutateTask as mutateTaskStore,
+  observeWrites,
+  withMutationLock,
+} from './store'
+import type { Project } from './projects'
+import { PROJECTS } from './config'
+import { taskSummary } from './tasks'
+import { TASK_ID, taskKey } from './task-identity'
+import { TaskLinkIndex } from './task-links'
+import { conversationIndex } from '../shared/conversationSearch'
+import type { Task } from './task-record'
+
+// Bind the generic task store (server/store.ts) to the concrete Task type, so
+// the rest of the server keeps the same typed call sites.
+const isListable = (id: string, record: Task) =>
+  TASK_ID.test(id) && (record.id === undefined || record.id === id)
+export const readTasks = async (dataDir: string) =>
+  (await readTaskEntries<Task>(dataDir))
+    .filter(({ id, record }) => isListable(id, record))
+    .map(({ id, record }) => ({ ...record, id }))
+export const readListed = retainedProjection((record, id) => {
+  const task = record as Task
+  if (!isListable(id, task)) return null
+  return { summary: taskSummary({ ...task, id }), index: conversationIndex(task) }
+})
+export const readTask = (dataDir: string, id: string) => readTaskStore<Task>(dataDir, id)
+export const writeTask = (file: string, task: Task) => writeTaskStore(file, task)
+const taskLocation = (file: string) => {
+  const dir = path.dirname(file)
+  const project = PROJECTS.find((p) => dir === p.dataDir || dir === p.archiveDir)
+  return project ? { project, id: path.basename(file, '.json') } : null
+}
+export const mutateTask = (
+  file: string,
+  fn: (task: Task) => void,
+  afterCommit?: (task: Task) => void,
+) => {
+  const loc = taskLocation(file)
+  if (!loc) return Promise.reject(new Error(`not a task file in any project: ${file}`))
+  return mutateTaskStore(file, fn, {
+    key: taskKey(loc.project.slug, loc.id),
+    ...(afterCommit ? { afterCommit } : {}),
+  })
+}
+
+export async function mutateTaskInPools(
+  project: Project,
+  id: string,
+  fn: (task: Task) => void,
+): Promise<Task | null> {
+  return withMutationLock(taskKey(project.slug, id), async () => {
+    const active = await readTask(project.dataDir, id)
+    const archived = await readTask(project.archiveDir, id)
+    if (active && archived)
+      throw new Error(`task exists in both active and archive pools: ${id}`)
+    const task = active ?? archived
+    if (!task) return null
+    fn(task)
+    await writeTask(
+      path.join(active ? project.dataDir : project.archiveDir, `${id}.json`),
+      task,
+    )
+    return { ...task, ...(archived ? { archived: true } : {}) }
+  })
+}
+
+export const taskLinkIndex = new TaskLinkIndex(PROJECTS)
+observeWrites((file, value) => taskLinkIndex.observeWrite(file, value))
