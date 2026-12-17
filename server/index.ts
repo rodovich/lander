@@ -705,7 +705,7 @@ async function runTurn(
     await mutateTask(file, (t) => {
       const at = new Date().toISOString()
       recordUndispatchedRide(t, at)
-      recordStatusTransition(t, 'wedged', at, 'system', reason)
+      recordStatusTransition(t, 'wedged', at, reason)
       t.status = 'wedged'
       t.updatedAt = at
     }).catch(() => {})
@@ -1024,10 +1024,8 @@ async function driveClaimedTask(project: Project, id: string): Promise<void> {
         if (t.queued && t.queued.length) {
           // A message queued during a turn that ended wedged or landed still gets
           // its turn, so the drain records the crossing out of the wedge or land.
-          // `system` loses the sender: one crossing covers a batch that can mix
-          // senders.
           const at = new Date().toISOString()
-          recordStatusTransition(t, 'riding', at, 'system')
+          recordStatusTransition(t, 'riding', at)
           t.status = 'riding'
           queueChildResults(t, children, at)
           batch = t.queued
@@ -1155,16 +1153,11 @@ type LaunchTrigger =
 // (returns false) if the task isn't actually scheduled or is already running —
 // so the scheduler sweep and a manual launch racing on the same task can't
 // double-launch it or push two "launched" events.
-// `by` names who launched it, for the hook a resulting un-wedge would fire: the
-// scheduler when the sweep reaches a due task, the human when they press Launch.
-// Parameterized rather than assumed `system` because both callers are real, and
-// the UI's button is the one a `wedged/human/` hook would care about.
 // `trigger` is what fired: the sweep's time or await arm (naming the awaited
 // tasks whose landing fired it), or the human's Launch button.
 async function launchTask(
   project: Project,
   id: string,
-  by: string,
   trigger: LaunchTrigger,
 ): Promise<boolean> {
   const landed = trigger.kind === 'await' ? trigger.landed : undefined
@@ -1207,12 +1200,7 @@ async function launchTask(
     // the /retry handler), so record the un-wedge a hair ahead of the launch —
     // it surfaces in the timeline before the queued recovery prompt that the
     // wakeup is about to drive. A no-op for a merely-waiting scheduled task.
-    recordStatusTransition(
-      t,
-      'riding',
-      new Date(Date.parse(at) - 1).toISOString(),
-      by,
-    )
+    recordStatusTransition(t, 'riding', new Date(Date.parse(at) - 1).toISOString())
     t.status = 'riding'
     t.updatedAt = at
     // The human's Launch button fired no trigger: it is the human telling the task
@@ -1284,18 +1272,7 @@ async function deliverScheduledMessages(
     const at = new Date().toISOString()
     // Delivery revives a wedged/landed recipient, same as a live send; record
     // the transition a hair ahead of the messages so the timeline orders right.
-    //
-    // `system`, and this is a known gap rather than a choice: delivery happens
-    // on the scheduler, long after the sender is gone, so a human's `lander send
-    // --date` arrives here indistinguishable from a timer. A hook under
-    // `unwedged/human/` will not see it. Fixing it means recording the
-    // originator on the ScheduledMessage at send time.
-    recordStatusTransition(
-      t,
-      'riding',
-      new Date(Date.parse(at) - 1).toISOString(),
-      'system',
-    )
+    recordStatusTransition(t, 'riding', new Date(Date.parse(at) - 1).toISOString())
     // Append (and queue) the due messages. If any is a relaunch, applyDueMessages
     // seals the session and records the divider before appending, so the
     // delivering turn mints a fresh assistant session — the deferred analog of
@@ -1571,14 +1548,8 @@ async function wakeNotified(
     // reasoning). A notified task has always run, so only its time can go.
     if (!hasOwnScheduledRide(t)) delete t.scheduledFor
     // Revives a wedged target, same as any delivered message, and records the
-    // crossing a hair ahead so the timeline orders right. `system`, because the
-    // scheduler is what delivered it — the notifying task's turn was over.
-    recordStatusTransition(
-      t,
-      'riding',
-      new Date(Date.parse(at) - 1).toISOString(),
-      'system',
-    )
+    // crossing a hair ahead so the timeline orders right.
+    recordStatusTransition(t, 'riding', new Date(Date.parse(at) - 1).toISOString())
     const event = pushEventItem(t, { eventKind: 'notified', title: t.title }, at)
     queueEventPrompt(t, event, notice.text, at, { lander: 'answer' }, notice.attachments)
     // Seen is a high-water mark, so an unread earlier ride holds it back, and
@@ -1693,7 +1664,6 @@ async function sweepOnce(): Promise<void> {
         await launchTask(
           project,
           id,
-          'system',
           awaitDue
             ? { kind: 'await', landed: task.waitingFor! }
             : { kind: 'time' },
@@ -1775,7 +1745,7 @@ async function runWatch(
       }
     }
     if (outcome.kind === 'fired') {
-      await launchTask(project, id, 'system', {
+      await launchTask(project, id, {
         kind: 'watch',
         armedAt: watch.armedAt,
         message: outcome.message,
@@ -1796,13 +1766,7 @@ async function runWatch(
       t.watch.failures = (t.watch.failures ?? 0) + 1
       if (!outcome.permanent && t.watch.failures < WATCH_MAX_FAILURES) return
       delete t.watch
-      recordStatusTransition(
-        t,
-        'wedged',
-        at,
-        'system',
-        `watcher ${watch.watcher} failed: ${outcome.error}`,
-      )
+      recordStatusTransition(t, 'wedged', at, `watcher ${watch.watcher} failed: ${outcome.error}`)
       t.status = 'wedged'
       t.updatedAt = at
     }).catch(() => {})
@@ -1923,13 +1887,6 @@ async function recordPrincipalTaskAction(
     at,
     mutateTask,
   )
-}
-
-function hookBy(principal: Principal, projectSlug: string, taskId: string): string {
-  if (principal.kind === 'ui') return 'human'
-  if (principal.kind === 'task')
-    return principal.slug === projectSlug && principal.id === taskId ? 'agent' : 'task'
-  return 'system'
 }
 
 export const app = new Hono<{ Variables: { principal: Principal } }>()
@@ -2816,7 +2773,7 @@ app.patch('/api/:project/tasks/:id', async (c) => {
         // A manual land/resume supersedes any open ask; a fresh wedge keeps it.
         // Both fall out of the crossing itself — recordStatusTransition settles
         // open asks on every crossing but the one into `wedged`.
-        recordStatusTransition(t, next, at, hookBy(principal, project.slug, id))
+        recordStatusTransition(t, next, at)
         if (next !== t.status) {
           t.updatedAt = at
           changedStatusAt = at
@@ -2877,7 +2834,7 @@ app.post('/api/:project/tasks/:id/launch', async (c) => {
     const principal = c.get('principal')
     if (principal.kind !== 'ui')
       return c.json({ error: 'only the browser may launch a scheduled task early' }, 403)
-    const launched = await launchTask(project, id, hookBy(principal, project.slug, id), {
+    const launched = await launchTask(project, id, {
       kind: 'manual',
     })
     if (!launched)
@@ -2983,7 +2940,7 @@ app.post('/api/:project/tasks/:id/ride', async (c) => {
         saveWatchState(t, watch, outcome.state)
         clearPendingTriggers(t)
         if (outcome.kind === 'fired') return
-        recordStatusTransition(t, 'riding', armedAt, hookBy(principal, project.slug, id))
+        recordStatusTransition(t, 'riding', armedAt)
         t.watch = { ...watch, armedAt, lastRunAt: armedAt }
         t.status = 'riding'
         t.updatedAt = armedAt
@@ -3019,7 +2976,7 @@ app.post('/api/:project/tasks/:id/ride', async (c) => {
     await mutateTask(file, (t) => {
       // Record leaving any notable status (wedged/landed); paced is a derived,
       // quiet presentation, so for the common riding→paced this is a no-op.
-      recordStatusTransition(t, 'riding', at, hookBy(principal, project.slug, id))
+      recordStatusTransition(t, 'riding', at)
       // Replace any prior triggers so re-arming doesn't leave a stale one armed.
       clearPendingTriggers(t)
       if (scheduledFor) t.scheduledFor = scheduledFor
@@ -3174,7 +3131,7 @@ app.post('/api/:project/tasks/:id/relaunch', async (c) => {
     // repeat spec arms the first successor off this delivery.
     let relaunchClaimed = false
     await mutateTask(file, (t) => {
-      applyRelaunch(t, rawMessage, at, hookBy(principal, project.slug, id), {
+      applyRelaunch(t, rawMessage, at, {
         repeat,
         flow,
       })
@@ -3636,12 +3593,7 @@ app.post('/api/:project/tasks/:id/messages', async (c) => {
       // Sending revives a wedged or landed (terminal) task — record the
       // "un-wedged"/"un-landed" transition a hair before the message's own
       // timestamp so the timeline shows it ahead of the message that caused it.
-      recordStatusTransition(
-        t,
-        'riding',
-        new Date(Date.parse(now) - 1).toISOString(),
-        hookBy(principal, project.slug, id),
-      )
+      recordStatusTransition(t, 'riding', new Date(Date.parse(now) - 1).toISOString())
       // A time that holds back queued work goes whoever sent the message: the
       // message does that work now, and the time would only ride it again (a
       // deferred launch would launch twice). Nothing is lost, so the woken turn
@@ -3770,7 +3722,7 @@ app.post('/api/:project/tasks/:id/asks', async (c) => {
       // `none` ask leaves the status untouched — the task waits, nothing in the
       // list — and only the create endpoint ever wedges, never un-wedges.
       if (blocking === 'task') {
-        recordStatusTransition(t, 'wedged', at, hookBy(principal, project.slug, id))
+        recordStatusTransition(t, 'wedged', at)
         t.status = 'wedged'
       }
       t.updatedAt = at
@@ -3855,9 +3807,9 @@ app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
       // for then, and a relaunch option hands the failed turn to a fresh session.
       if (ask.origin === 'retry') {
         if (relaunch) {
-          applyRelaunch(t, relaunchBrief(t.id), now, 'human', relaunch)
+          applyRelaunch(t, relaunchBrief(t.id), now, relaunch)
           withdrawOpenAsks(t)
-        } else applyRetryRecovery(t, { defer, resetsAt: scheduleAt, now, by: 'human' })
+        } else applyRetryRecovery(t, { defer, resetsAt: scheduleAt, now })
         return
       }
       // Deliver the answer as a visible user message so it appears in the
@@ -3878,7 +3830,7 @@ app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
           now,
         )
       } else {
-        recordStatusTransition(t, 'riding', before, 'human')
+        recordStatusTransition(t, 'riding', before)
         t.status = 'riding'
       }
       t.updatedAt = now

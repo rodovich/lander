@@ -1000,11 +1000,6 @@ function legacyLatestUpdateAt(task: { items?: Item[]; rides?: Ride[] }): string 
 // question still on screen is the point. Superseding one of those is a different
 // rule, about new user intent rather than status, and stays with the paths that
 // carry it.
-// `by` names the principal that caused the crossing, for task hooks: a hook
-// lives at `.lander/hooks/<trigger>/<by>/`, so this value is half the selection
-// axis. Required rather than defaulted, because a default would make every new
-// call site silently `system` — and `system` is the value that matches no
-// `human/` or `agent/` hook at all.
 export function recordStatusTransition(
   task: {
     status: string
@@ -1018,7 +1013,6 @@ export function recordStatusTransition(
   },
   next: string,
   at: string,
-  by: string,
   reason?: string,
 ): void {
   const prev = task.status
@@ -1219,15 +1213,9 @@ export function applyRelaunch(
   },
   message: string,
   at: string,
-  by: string,
   { repeat, flow, reason }: { repeat?: RepeatSpec; flow?: string; reason?: string } = {},
 ): void {
-  recordStatusTransition(
-    task,
-    'riding',
-    new Date(Date.parse(at) - 1).toISOString(),
-    by,
-  )
+  recordStatusTransition(task, 'riding', new Date(Date.parse(at) - 1).toISOString())
   const divider = sealForRelaunch(task, at, flow)
   if (reason) divider.reason = reason
   queueEventPrompt(task, divider, message, at, {
@@ -1532,7 +1520,7 @@ export function applyRetryRecovery(
     scheduledFor?: string
     retry?: { committed: boolean; prompts: string[]; resetsAt?: string }
   },
-  opts: { defer: boolean; resetsAt?: string; now: string; by: string },
+  opts: { defer: boolean; resetsAt?: string; now: string },
 ): void {
   const { defer, resetsAt, now } = opts
   if (!task.retry) return
@@ -1557,7 +1545,6 @@ export function applyRetryRecovery(
       task,
       'riding',
       new Date(Date.parse(now) - 1).toISOString(),
-      opts.by,
     )
     task.status = 'riding'
   }

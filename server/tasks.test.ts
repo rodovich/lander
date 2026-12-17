@@ -853,25 +853,25 @@ describe('recordStatusTransition', () => {
 
   it('records entry into a notable status', () => {
     const t = task('riding')
-    recordStatusTransition(t, 'wedged', AT, 'human')
+    recordStatusTransition(t, 'wedged', AT)
     expect(eventItems(t)[0]).toMatchObject({ eventKind: 'wedged', title: 'My task', at: AT })
   })
 
   it('records the inverse when leaving a notable status', () => {
     const t = task('wedged')
-    recordStatusTransition(t, 'riding', AT, 'human')
+    recordStatusTransition(t, 'riding', AT)
     expect(kinds(t)).toEqual(['unwedged'])
   })
 
   it('records nothing for a quiet-to-quiet move or no change', () => {
     const t = task('riding')
-    recordStatusTransition(t, 'riding', AT, 'human')
+    recordStatusTransition(t, 'riding', AT)
     expect(kinds(t)).toEqual([])
   })
 
   it('records only the arrival between two notable statuses', () => {
     const t = task('wedged')
-    recordStatusTransition(t, 'landed', AT, 'human')
+    recordStatusTransition(t, 'landed', AT)
     expect(kinds(t)).toEqual(['landed'])
   })
 
@@ -889,7 +889,7 @@ describe('recordStatusTransition', () => {
 
     it('drops both triggers when a riding task lands', () => {
       const t = armed('riding')
-      recordStatusTransition(t, 'landed', AT, 'human')
+      recordStatusTransition(t, 'landed', AT)
       expect(t.scheduledFor).toBeUndefined()
       expect(t.waitingFor).toBeUndefined()
     })
@@ -898,7 +898,7 @@ describe('recordStatusTransition', () => {
     // the task comes back, here there is nothing left to come back to.
     it('drops them from a wedged task too', () => {
       const t = armed('wedged')
-      recordStatusTransition(t, 'landed', AT, 'human')
+      recordStatusTransition(t, 'landed', AT)
       expect(t.scheduledFor).toBeUndefined()
       expect(t.waitingFor).toBeUndefined()
     })
@@ -907,7 +907,7 @@ describe('recordStatusTransition', () => {
       'leaves them alone crossing to %s',
       (next) => {
         const t = armed(next === 'riding' ? 'wedged' : 'riding')
-        recordStatusTransition(t, next, AT, 'human')
+        recordStatusTransition(t, next, AT)
         expect(t.scheduledFor).toBe('2026-08-07T15:00:00.000Z')
         expect(t.waitingFor).toEqual(['sib-a', 'sib-b'])
       },
@@ -916,9 +916,9 @@ describe('recordStatusTransition', () => {
     // Un-landing still works; it just has no stale trigger left to revive.
     it('leaves a landed task revivable, with nothing armed', () => {
       const t = armed('riding')
-      recordStatusTransition(t, 'landed', AT, 'human')
+      recordStatusTransition(t, 'landed', AT)
       t.status = 'landed'
-      recordStatusTransition(t, 'riding', AT, 'human')
+      recordStatusTransition(t, 'riding', AT)
       expect(kinds(t)).toEqual(['landed', 'unlanded'])
       expect(t.scheduledFor).toBeUndefined()
       expect(t.waitingFor).toBeUndefined()
@@ -937,7 +937,7 @@ describe('recordStatusTransition', () => {
       'stamps the prior status crossing %s → riding',
       (prev) => {
         const t = revivedTask(prev)
-        recordStatusTransition(t, 'riding', AT, 'human')
+        recordStatusTransition(t, 'riding', AT)
         expect(t.revived).toEqual({ from: prev })
       },
     )
@@ -946,13 +946,13 @@ describe('recordStatusTransition', () => {
     // can run either side of this: merge, don't assign.
     it('keeps a cleared-timer half another path already stamped', () => {
       const t = { ...revivedTask('wedged'), revived: { waitingUntil: '3:00 PM' } }
-      recordStatusTransition(t, 'riding', AT, 'human')
+      recordStatusTransition(t, 'riding', AT)
       expect(t.revived).toEqual({ waitingUntil: '3:00 PM', from: 'wedged' })
     })
 
     it('stamps nothing when the status does not actually change', () => {
       const t = revivedTask('riding')
-      recordStatusTransition(t, 'riding', AT, 'human')
+      recordStatusTransition(t, 'riding', AT)
       expect(t.revived).toBeUndefined()
     })
 
@@ -960,13 +960,13 @@ describe('recordStatusTransition', () => {
     // it had been revived on the very turn it wedged.
     it('stamps nothing entering wedged', () => {
       const t = revivedTask('riding')
-      recordStatusTransition(t, 'wedged', AT, 'human')
+      recordStatusTransition(t, 'wedged', AT)
       expect(t.revived).toBeUndefined()
     })
 
     it('stamps nothing crossing wedged → landed', () => {
       const t = revivedTask('wedged')
-      recordStatusTransition(t, 'landed', AT, 'human')
+      recordStatusTransition(t, 'landed', AT)
       expect(t.revived).toBeUndefined()
     })
   })
@@ -993,7 +993,7 @@ describe('recordStatusTransition', () => {
       ['riding', 'landed'],
     ])('withdraws an open ask crossing %s → %s', (prev, next) => {
       const t = asking(prev)
-      recordStatusTransition(t, next, AT, 'human')
+      recordStatusTransition(t, next, AT)
       expect(askState(t)).toBe('withdrawn')
     })
 
@@ -1001,7 +1001,7 @@ describe('recordStatusTransition', () => {
     // ask, so settling one here would eat the ask being raised.
     it('keeps an open ask crossing into wedged', () => {
       const t = asking('riding')
-      recordStatusTransition(t, 'wedged', AT, 'human')
+      recordStatusTransition(t, 'wedged', AT)
       expect(askState(t)).toBe('open')
     })
 
@@ -1009,14 +1009,14 @@ describe('recordStatusTransition', () => {
     // what lets an advisory `lander ask` wait with its question still up.
     it('keeps an open ask when the status does not actually change', () => {
       const t = asking('riding')
-      recordStatusTransition(t, 'riding', AT, 'human')
+      recordStatusTransition(t, 'riding', AT)
       expect(askState(t)).toBe('open')
     })
 
     it('leaves an already-settled ask alone', () => {
       const t = asking('wedged')
       askItems(t)[0].state = 'answered'
-      recordStatusTransition(t, 'riding', AT, 'human')
+      recordStatusTransition(t, 'riding', AT)
       expect(askState(t)).toBe('answered')
     })
   })
@@ -1113,7 +1113,7 @@ describe('applyRelaunch', () => {
 
   it('seals the session, records the divider event item, and queues the message', () => {
     const t = task()
-    applyRelaunch(t, 'go again', AT2, 'human')
+    applyRelaunch(t, 'go again', AT2)
     expect('sessionId' in t).toBe(false)
     expect(eventItems(t).some((e) => e.eventKind === 'relaunched')).toBe(true)
     expect(userItems(t).at(-1)?.text).toBe('go again')
@@ -1123,7 +1123,7 @@ describe('applyRelaunch', () => {
 
   it('records the brief as the task’s own, delivered by the divider', () => {
     const t = task()
-    applyRelaunch(t, 'go again', AT2, 'human')
+    applyRelaunch(t, 'go again', AT2)
     const brief = userItems(t).at(-1)!
     expect(brief.from).toEqual({ task: 'tsk-self', via: 'relaunch' })
     const divider = eventItems(t).find((e) => e.eventKind === 'relaunched')!
@@ -1132,13 +1132,13 @@ describe('applyRelaunch', () => {
 
   it('revives a wedged task, recording the un-wedge ahead of the divider', () => {
     const t = task({ status: 'wedged' })
-    applyRelaunch(t, 'go', AT2, 'human')
+    applyRelaunch(t, 'go', AT2)
     expect(eventItems(t).map((e) => e.eventKind)).toEqual(['unwedged', 'relaunched'])
   })
 
   it('supersedes any pending retry', () => {
     const t = task({ retry: { committed: false, prompts: ['x'] } })
-    applyRelaunch(t, 'go', AT2, 'human')
+    applyRelaunch(t, 'go', AT2)
     expect('retry' in t).toBe(false)
   })
 
@@ -1151,7 +1151,7 @@ describe('applyRelaunch', () => {
       cwd: '/repo/sub',
       rides: [{ id: 'r0', startedAt: AT }] as Ride[],
     }
-    applyRelaunch(t, 'go', AT2, 'human', { flow: 'agy' })
+    applyRelaunch(t, 'go', AT2, { flow: 'agy' })
     expect(taskFlow(t)).toBe('agy')
     expect('agent' in t).toBe(false)
     expect('allow' in t).toBe(false)
@@ -1162,13 +1162,13 @@ describe('applyRelaunch', () => {
 
   it('keeps the rules of a relaunch that stays on the same flow', () => {
     const t = { ...task(), flow: 'codex', allow: ['x'], flowConfig: { m: 1 } }
-    applyRelaunch(t, 'go', AT2, 'human', { flow: 'codex' })
+    applyRelaunch(t, 'go', AT2, { flow: 'codex' })
     expect(t).toMatchObject({ flow: 'codex', allow: ['x'], flowConfig: { m: 1 } })
   })
 
   it('carries the flow onto a repeating relaunch’s next occurrence', () => {
     const t = task()
-    applyRelaunch(t, 'go', AT2, 'human', { repeat: { interval: 60 }, flow: 'codex' })
+    applyRelaunch(t, 'go', AT2, { repeat: { interval: 60 }, flow: 'codex' })
     expect(t.scheduledMessages?.[0]).toMatchObject({ relaunch: true, flow: 'codex' })
   })
 })

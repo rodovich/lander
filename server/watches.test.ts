@@ -246,7 +246,7 @@ describe('a watch across the task’s life', () => {
       ...watching(AT),
       watchState: { k: 1 },
     }
-    recordStatusTransition(task as never, 'landed', AT, 'human')
+    recordStatusTransition(task as never, 'landed', AT)
     expect(task.watch).toBeUndefined()
     expect(task.watchState).toBeUndefined()
   })

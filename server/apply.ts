@@ -120,12 +120,7 @@ export function wedgeForRetry(
     otherFlows?: string[]
   },
 ): void {
-  // Always `system`: every caller of this is an infrastructure wedge — an
-  // assistant error, a daemon outage, a platform kill — never a person or a
-  // sibling. A hook under `wedged/human/` or `wedged/agent/` is therefore
-  // untouched by the daemon handoffs and crash-backoff respawns that produce
-  // most of the wedges in a busy instance.
-  recordStatusTransition(task, 'wedged', opts.at, 'system')
+  recordStatusTransition(task, 'wedged', opts.at)
   task.status = 'wedged'
   task.retry = {
     committed: opts.committed,
@@ -377,7 +372,7 @@ export function applyDone(
     !isSealedRun(task, task.runId)
   ) {
     if (done.cause === 'session-lost')
-      applyRelaunch(task, relaunchBrief(task.id), at, 'system', {
+      applyRelaunch(task, relaunchBrief(task.id), at, {
         reason: "the agent's session could not be found",
       })
     else {
