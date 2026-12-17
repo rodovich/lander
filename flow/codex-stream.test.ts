@@ -3,12 +3,11 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  codexTurnUsage,
   extractCodexSession,
-  readThreadUsage,
   reduceCodexStreamLine,
   unwrapShellCommand,
 } from './codex-stream'
+import { readUsageTotal, usageSinceTotal } from './stream'
 
 const AT = '2026-01-01T00:00:00.000Z'
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../server/fixtures/codex')
@@ -74,7 +73,7 @@ describe('Codex stream reducer', () => {
     const first = reduceFixture('text-only-success.jsonl').threadUsage!
     const resumed = reduceFixture('resumed-session.jsonl').threadUsage!
     expect(resumed.input + resumed.cacheRead).toBe(24388)
-    expect(codexTurnUsage(resumed, first)).toEqual({
+    expect(usageSinceTotal(resumed, first)).toEqual({
       input: 742, // (24,388 − 21,760) − (11,998 − 10,112)
       output: 27,
       cacheRead: 11648,
@@ -85,25 +84,25 @@ describe('Codex stream reducer', () => {
   it('charges a fresh thread its whole total', () => {
     const first = reduceFixture('text-only-success.jsonl').threadUsage!
     const zero = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }
-    expect(codexTurnUsage(first, zero)).toEqual(first)
+    expect(usageSinceTotal(first, zero)).toEqual(first)
   })
 
   it('takes the whole total when it went down, as a restarted count', () => {
     const first = reduceFixture('text-only-success.jsonl').threadUsage!
     const resumed = reduceFixture('resumed-session.jsonl').threadUsage!
-    expect(codexTurnUsage(first, resumed)).toEqual(first)
+    expect(usageSinceTotal(first, resumed)).toEqual(first)
   })
 
   it('leaves the turn uncharged when there is no previous total', () => {
     const resumed = reduceFixture('resumed-session.jsonl').threadUsage!
-    expect(codexTurnUsage(resumed, undefined)).toBeUndefined()
+    expect(usageSinceTotal(resumed, undefined)).toBeUndefined()
   })
 
   it('reads back only a well-formed saved total', () => {
     const first = reduceFixture('text-only-success.jsonl').threadUsage!
-    expect(readThreadUsage(JSON.parse(JSON.stringify(first)))).toEqual(first)
-    expect(readThreadUsage(undefined)).toBeUndefined()
-    expect(readThreadUsage({ input: 1, output: 2 })).toBeUndefined()
+    expect(readUsageTotal(JSON.parse(JSON.stringify(first)))).toEqual(first)
+    expect(readUsageTotal(undefined)).toBeUndefined()
+    expect(readUsageTotal({ input: 1, output: 2 })).toBeUndefined()
   })
 
   it('reduces command executions using Codex\'s reported tool name', () => {

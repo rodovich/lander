@@ -15,7 +15,7 @@ export type CodexLineUpdate = {
   // seeds it from the session file on resume (confirmed v0.154.0; v0.149–0.153
   // lost the seed to a bug and briefly reported per-turn counts). The flow
   // charges the turn its difference from the previous total — see
-  // codexTurnUsage.
+  // usageSinceTotal.
   threadUsage?: Usage
   terminalError?: string
   // Set on `turn.started`. A turn observed failing after it (an invalid model,
@@ -242,41 +242,6 @@ export function reduceCodexStreamLine(
     terminalError,
     ...(turnStarted ? { turnStarted } : {}),
     ...(notice ? { notice } : {}),
-  }
-}
-
-const USAGE_COUNTS = ['input', 'output', 'cacheRead', 'cacheCreation'] as const
-
-// A turn's own usage, from the thread total its turn.completed reported and the
-// previous turn's (`prior`: zeros for a fresh thread, undefined when resuming a
-// thread whose previous total was never recorded). Returns undefined when the
-// turn's share can't be known.
-export function codexTurnUsage(
-  now: Usage,
-  prior: Usage | undefined,
-): Usage | undefined {
-  if (!prior) return undefined
-  // A count that went backwards means Codex started the thread's total over, so
-  // everything it reports is this turn's.
-  if (USAGE_COUNTS.some((k) => now[k] < prior[k])) return now
-  return {
-    input: now.input - prior.input,
-    output: now.output - prior.output,
-    cacheRead: now.cacheRead - prior.cacheRead,
-    cacheCreation: now.cacheCreation - prior.cacheCreation,
-  }
-}
-
-// A thread total saved in flow state, or undefined when the value isn't one.
-export function readThreadUsage(value: unknown): Usage | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const v = value as Record<string, unknown>
-  if (!USAGE_COUNTS.every((k) => typeof v[k] === 'number')) return undefined
-  return {
-    input: v.input as number,
-    output: v.output as number,
-    cacheRead: v.cacheRead as number,
-    cacheCreation: v.cacheCreation as number,
   }
 }
 

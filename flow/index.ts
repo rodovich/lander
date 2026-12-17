@@ -19,6 +19,9 @@ export {
   diffEdits,
   rawToolResultText,
   summarizeToolResult,
+  usageSinceTotal,
+  readUsageTotal,
+  priorUsageTotal,
 } from './stream'
 export { backgroundWait, reduceStreamLine, sessionCost, type SessionTotals } from './claude-stream'
 export type { Step, Usage, CacheMiss } from '../shared/stream'
@@ -27,8 +30,6 @@ export type { Step, Usage, CacheMiss } from '../shared/stream'
 export {
   reduceCodexStreamLine,
   extractCodexSession,
-  codexTurnUsage,
-  readThreadUsage,
 } from './codex-stream'
 
 export { cliVersion } from './cli-version'

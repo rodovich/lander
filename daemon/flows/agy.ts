@@ -6,17 +6,17 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import {
   addUsage,
-  codexTurnUsage,
   createRecovery,
   diffEdits,
   fullToolInput,
   prepareUserMessagePrompt,
-  readThreadUsage,
+  priorUsageTotal,
   summarizeToolInput,
   summarizeToolResult,
+  usageSinceTotal,
   type Usage,
 } from 'lander/flow'
-import type { AgentLaunchDir, AgentLaunchDirInput } from '../agent'
+import { collectStderr, launchInRecordedCwd, turnEnv } from './common'
 import type { Ctx, FlowMeta, GroupHandle, ToolHandle, TurnResult } from './ctx'
 import type { ContextUpdate } from '../../shared/context'
 import {
@@ -423,9 +423,7 @@ export function makeFlow({
       addDir('/tmp')
       addDir(process.env.TMPDIR)
       if (ctx.turn.filesDir && ctx.turn.filesDirExists) addDir(ctx.turn.filesDir)
-      const priorTotal = sessionId
-        ? readThreadUsage(ctx.state.get(['threadUsage']))
-        : { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }
+      const priorTotal = priorUsageTotal(sessionId, ctx.state.get(['threadUsage']))
       let conversation = sessionId
       let message = prompt
       let liveUsage: Usage | undefined
@@ -542,12 +540,9 @@ async function reduceAgy(
 ): Promise<AgyRun> {
   const child = ctx.spawn('agy', args, {
     cwd: ctx.task.cwd,
-    env: {
-      ...ctx.task.env,
-      ...(ctx.turn.filesDir ? { LANDER_FILES_DIR: ctx.turn.filesDir } : {}),
-      ...(ctx.turn.run ? { LANDER_RUN: ctx.turn.run } : {}),
-    },
+    env: turnEnv(ctx),
   })
+  const stderrRead = collectStderr(child)
   const tools = new Map<
     number,
     {
@@ -582,10 +577,6 @@ async function reduceAgy(
   let lastToolAt = -Infinity
   let deniedActions: NonNullable<AgyEvent['denied_actions']> = []
   let terminalError: string | undefined
-  let stderr = ''
-  const collectStderr = (async () => {
-    for await (const line of child.stderr) stderr += `${line}\n`
-  })()
   const flushCheckpoint = (afterTokens?: number) => {
     if (!pendingCheckpoint) return
     ctx.emit.context({
@@ -628,8 +619,7 @@ async function reduceAgy(
       event.status === 'ERROR' && event.error === `conversation "${sessionId}" not found`
     ) {
       const exitCode = await child.exit
-      await collectStderr
-      return { exitCode, stderr, refusals: [], producedOutput: false, lostConversation: true }
+      return { exitCode, stderr: await stderrRead, refusals: [], producedOutput: false, lostConversation: true }
     }
     if (typeof event.conversation_id === 'string' && event.conversation_id) {
       if (event.conversation_id !== conversationId) {
@@ -737,7 +727,7 @@ async function reduceAgy(
       }
       const totalUsage = parseAgyUsage(event.usage)
       if (totalUsage) {
-        const usage = codexTurnUsage(totalUsage, priorTotal)
+        const usage = usageSinceTotal(totalUsage, priorTotal)
         if (usage) {
           liveUsage = usage
           ctx.emit.meter({ usage })
@@ -756,7 +746,7 @@ async function reduceAgy(
   // refusal onTurn starts agy again in the same ride.
   ctx.emit.commandRunning(false)
   const exitCode = await child.exit
-  await collectStderr
+  const stderr = await stderrRead
   const log = readRunLog() ?? ''
   const loggedModel = agyLogModel(log)
   if (loggedModel) ctx.emit.meter({ drivingModel: loggedModel })
@@ -867,8 +857,4 @@ export async function onStatus(): Promise<UsageStatus | null> {
   return body ? usageStatus(body) : null
 }
 
-export function resolveLaunchDir({
-  root, recordedCwd, isDir,
-}: AgentLaunchDirInput): AgentLaunchDir {
-  return { cwd: recordedCwd && recordedCwd !== root && isDir(recordedCwd) ? recordedCwd : root }
-}
+export { launchInRecordedCwd as resolveLaunchDir }

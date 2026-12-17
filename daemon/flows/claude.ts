@@ -26,6 +26,7 @@ import {
 import { claudeUsageBody, readClaudeUsage, usageStatus, type UsageStatus } from '../../server/usage'
 import type { Ctx, FlowMeta, GroupHandle, ToolHandle, TurnResult } from './ctx'
 import type { AgentLaunchDir, AgentLaunchDirInput } from '../agent'
+import { collectStderr, emitStep, turnEnv } from './common'
 
 export const meta: FlowMeta = {
   api: 1,
@@ -149,18 +150,8 @@ export function makeFlow({
           sessionId,
           ...buildClaudeArgs(ctx, prompt, { landerBin, taskPromptTemplate, projectDoc }),
         ]
-        const child = ctx.spawn('claude', args, {
-          env: {
-            ...ctx.task.env,
-            // No existence gate: the daemon always supplies these, and `lander
-            // attachment cat/ls` must reach a file attached on an earlier turn.
-            // Only --add-dir is gated on the dir actually existing.
-            ...(ctx.turn.filesDir
-              ? { LANDER_FILES_DIR: ctx.turn.filesDir }
-              : {}),
-            ...(ctx.turn.run ? { LANDER_RUN: ctx.turn.run } : {}),
-          },
-        })
+        const child = ctx.spawn('claude', args, { env: turnEnv(ctx) })
+        const stderrRead = collectStderr(child)
 
         // ── Reduce ───────────────────────────────────────────────────────────
         const tools = new Map<string, ToolHandle>()
@@ -175,14 +166,9 @@ export function makeFlow({
 
         let usageInf: string | undefined
         let hasMainText = false
-        let stderrText = ''
         let apiError: string | undefined
         let sessionNotFound = false
         const waitingUntil = backgroundWait()
-
-        const collectStderr = (async () => {
-          for await (const l of child.stderr) stderrText += `${l}\n`
-        })()
 
         for await (const line of child.lines()) {
           const trimmed = line.trim()
@@ -217,58 +203,22 @@ export function makeFlow({
 
           const agentParent = r.agentId ? agentParents.get(r.agentId) : undefined
           for (const step of r.steps) {
-            const parent = agentParent ??
-              (step.parentToolUseId ? tools.get(step.parentToolUseId) : undefined)
             if (step.kind === 'context') {
               if (step.context) ctx.emit.context(step.context)
               // Compaction can summarize earlier context blocks away, so the next
               // turn sends every part again.
               if (step.context?.action === 'compaction' && step.context.phase === 'completed')
                 ctx.state.delete(['turnContext'])
-            } else if (step.kind === 'tool_use') {
-              const h = ctx.emit.tool({
-                name: step.tool ?? '',
-                input: step.input ?? '',
-                ...(step.inputFull !== undefined
-                  ? { inputFull: step.inputFull }
-                  : {}),
-                ...(step.rule !== undefined
-                  ? { rule: anchorFileRule(step.rule) }
-                  : {}),
-                ...(step.edits !== undefined ? { edits: step.edits } : {}),
-                ...(groupFor(step.inferenceId) !== undefined
-                  ? { group: groupFor(step.inferenceId) }
-                  : {}),
-                ...(parent ? { parent } : {}),
-              })
-              if (step.toolUseId !== undefined) tools.set(step.toolUseId, h)
-            } else if (step.kind === 'text') {
-              if (step.parentToolUseId === undefined && r.agentId === undefined) hasMainText = true
-              ctx.emit.message(step.text ?? '', {
-                ...(groupFor(step.inferenceId) !== undefined
-                  ? { group: groupFor(step.inferenceId) }
-                  : {}),
-                ...(parent ? { parent } : {}),
-              })
-            } else {
-              // A result whose call was never observed opening still has to land;
-              // synthesize the open so the lifecycle is well-formed rather than
-              // leaving an orphan for the server's fallback to adopt.
-              const localId = step.toolUseId
-              let h = localId !== undefined ? tools.get(localId) : undefined
-              if (!h) {
-                h = ctx.emit.tool({
-                  name: step.tool ?? '',
-                  input: step.input ?? '',
-                  ...(parent ? { parent } : {}),
-                })
-                if (localId !== undefined) tools.set(localId, h)
-              }
-              h.result({
-                ...(step.text !== undefined ? { output: step.text } : {}),
-                ...(step.isError !== undefined ? { isError: step.isError } : {}),
-              })
+              continue
             }
+            if (step.kind === 'text' && step.parentToolUseId === undefined && r.agentId === undefined)
+              hasMainText = true
+            emitStep(ctx.emit, tools, step, {
+              parent: agentParent ??
+                (step.parentToolUseId ? tools.get(step.parentToolUseId) : undefined),
+              groupFor,
+              rule: anchorFileRule,
+            })
           }
 
           if (r.finalText !== undefined && (!recovering || r.finalText.trim())) {
@@ -315,7 +265,7 @@ export function makeFlow({
         }
 
         const exitCode = await child.exit
-        await collectStderr
+        const stderrText = await stderrRead
         if (exitCode === 0 && !apiError && !sessionNotFound && BACKGROUND_WAIT_LIMIT_WARNING.test(stderrText) &&
             await recover({
               reason: 'background-wait-limit',

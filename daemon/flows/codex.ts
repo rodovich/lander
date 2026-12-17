@@ -18,15 +18,15 @@ import { codexConfigArgs } from '../codex-config'
 import { execFileSync } from 'node:child_process'
 import { toIso, usageStatus, type UsageBody, type UsageStatus, type UsageWindow } from '../../server/usage'
 import {
-  codexTurnUsage,
   extractCodexSession,
   prepareUserMessagePrompt,
-  readThreadUsage,
+  priorUsageTotal,
   reduceCodexStreamLine,
-  type Usage,
+  usageSinceTotal,
 } from 'lander/flow'
 import type { Ctx, FlowMeta, ToolHandle, TurnResult } from './ctx'
 import type { AgentLaunchDir, AgentLaunchDirInput } from '../agent'
+import { collectStderr, emitStep, launchInRecordedCwd, turnEnv } from './common'
 
 export { codexOptionsFromEnv } from '../codex-config'
 
@@ -108,13 +108,8 @@ export function makeFlow({
 
       const cliVersion = version && await version
       if (cliVersion) ctx.emit.meter({ cliVersion })
-      const child = ctx.spawn('codex', args, {
-        env: {
-          ...ctx.task.env,
-          ...(ctx.turn.filesDir ? { LANDER_FILES_DIR: ctx.turn.filesDir } : {}),
-          ...(ctx.turn.run ? { LANDER_RUN: ctx.turn.run } : {}),
-        },
-      })
+      const child = ctx.spawn('codex', args, { env: turnEnv(ctx) })
+      const stderrRead = collectStderr(child)
 
       // ── Reduce ───────────────────────────────────────────────────────────
       const tools = new Map<string, ToolHandle>()
@@ -125,12 +120,9 @@ export function makeFlow({
       // turn, the overcount would be every earlier turn of the thread again, and
       // it happens once per thread. A turn killed before turn.completed leaves the
       // baseline behind, so its usage lands on the next turn instead of vanishing.
-      const priorTotal: Usage | undefined = sessionId
-        ? readThreadUsage(ctx.state.get(['threadUsage']))
-        : { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }
+      const priorTotal = priorUsageTotal(sessionId, ctx.state.get(['threadUsage']))
       let terminalError: string | undefined
       let announced = sessionId !== undefined
-      let stderrText = ''
       // Proof the model consumed this turn — and therefore that the thread holds
       // this turn's user message. A terminal error folds into `terminalError`
       // with no steps and no finalText, so a turn that only failed leaves this
@@ -154,10 +146,6 @@ export function makeFlow({
         }
         return Boolean(found?.model)
       }
-
-      const collectStderr = (async () => {
-        for await (const l of child.stderr) stderrText += `${l}\n`
-      })()
 
       for await (const line of child.lines()) {
         const trimmed = line.trim()
@@ -198,38 +186,7 @@ export function makeFlow({
             terminalError += `\n${r.terminalError}`
         }
 
-        for (const step of r.steps) {
-          if (step.kind === 'tool_use') {
-            const h = ctx.emit.tool({
-              name: step.tool ?? '',
-              input: step.input ?? '',
-              ...(step.inputFull !== undefined
-                ? { inputFull: step.inputFull }
-                : {}),
-              ...(step.rule !== undefined ? { rule: step.rule } : {}),
-              ...(step.edits !== undefined ? { edits: step.edits } : {}),
-            })
-            if (step.toolUseId !== undefined) tools.set(step.toolUseId, h)
-          } else if (step.kind === 'text') {
-            ctx.emit.message(step.text ?? '')
-          } else {
-            // A result whose call was never observed opening still has to land;
-            // synthesize the open so the lifecycle is well-formed.
-            const localId = step.toolUseId
-            let h = localId !== undefined ? tools.get(localId) : undefined
-            if (!h) {
-              h = ctx.emit.tool({
-                name: step.tool ?? '',
-                input: step.input ?? '',
-              })
-              if (localId !== undefined) tools.set(localId, h)
-            }
-            h.result({
-              ...(step.text !== undefined ? { output: step.text } : {}),
-              ...(step.isError !== undefined ? { isError: step.isError } : {}),
-            })
-          }
-        }
+        for (const step of r.steps) emitStep(ctx.emit, tools, step)
 
         if (r.finalText !== undefined) ctx.emit.reply(r.finalText)
 
@@ -238,7 +195,7 @@ export function makeFlow({
 
         if (r.threadUsage) {
           completed = true
-          const usage = codexTurnUsage(r.threadUsage, priorTotal)
+          const usage = usageSinceTotal(r.threadUsage, priorTotal)
           if (usage) ctx.emit.meter({ usage })
           ctx.state.set(['threadUsage'], r.threadUsage)
         }
@@ -247,7 +204,7 @@ export function makeFlow({
       if (producedOutput) commitDelivered()
 
       const exitCode = await child.exit
-      await collectStderr
+      const stderrText = await stderrRead
       if (completed && !settingsSignal.aborted) {
         const deadline = setTimeout(() => settingsAbort.abort(), SETTINGS_LOOKUP_TIMEOUT_MS)
         try {
@@ -450,16 +407,10 @@ export async function readThreadSettings(
 }
 
 // Where codex launches its next turn. Pure, and called by the DAEMON pre-host.
-export function resolveLaunchDir({
-  root,
-  recordedCwd,
-  isDir,
-}: AgentLaunchDirInput): AgentLaunchDir {
+export function resolveLaunchDir(input: AgentLaunchDirInput): AgentLaunchDir {
   // It resumes from the cwd the previous turn ended in (relayed as --cd),
   // falling back to root when that cwd is missing, gone, or already root. Its
   // writable sandbox is pinned to the project root independent of --cd, so a
   // wandered cwd never loses project access.
-  return {
-    cwd: recordedCwd && recordedCwd !== root && isDir(recordedCwd) ? recordedCwd : root,
-  }
+  return launchInRecordedCwd(input)
 }

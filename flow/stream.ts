@@ -163,3 +163,51 @@ export function addUsage(acc: Usage | undefined, next: Usage): Usage {
       : {}),
   }
 }
+
+// ── Cumulative totals ───────────────────────────────────────────────────────
+// For a provider that reports a session's running token total rather than the
+// turn's own usage.
+
+const USAGE_COUNTS = ['input', 'output', 'cacheRead', 'cacheCreation'] as const
+
+// A turn's own usage, from the session total it reported and the previous
+// turn's (`prior`: zeros for a fresh session, undefined when resuming a session
+// whose previous total was never recorded). Returns undefined when the turn's
+// share can't be known.
+export function usageSinceTotal(
+  now: Usage,
+  prior: Usage | undefined,
+): Usage | undefined {
+  if (!prior) return undefined
+  // A count that went backwards means the provider started the session's total
+  // over, so everything it reports is this turn's.
+  if (USAGE_COUNTS.some((k) => now[k] < prior[k])) return now
+  return {
+    input: now.input - prior.input,
+    output: now.output - prior.output,
+    cacheRead: now.cacheRead - prior.cacheRead,
+    cacheCreation: now.cacheCreation - prior.cacheCreation,
+  }
+}
+
+// A session total saved in flow state, or undefined when the value isn't one.
+export function readUsageTotal(value: unknown): Usage | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const v = value as Record<string, unknown>
+  if (!USAGE_COUNTS.every((k) => typeof v[k] === 'number')) return undefined
+  return {
+    input: v.input as number,
+    output: v.output as number,
+    cacheRead: v.cacheRead as number,
+    cacheCreation: v.cacheCreation as number,
+  }
+}
+
+export function priorUsageTotal(
+  sessionId: string | undefined,
+  saved: unknown,
+): Usage | undefined {
+  return sessionId !== undefined
+    ? readUsageTotal(saved)
+    : { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }
+}
