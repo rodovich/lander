@@ -1054,6 +1054,28 @@ async function driveClaimedTask(project: Project, id: string): Promise<void> {
   else void releaseCheckoutIfAtRest(project.slug, id)
 }
 
+// The claim is taken inside the mutation's lock, so a drainer finishing
+// concurrently either sees the new queue or leaves the claim free.
+async function mutateThenDrive(
+  project: Project,
+  id: string,
+  fn: (task: Task) => boolean,
+): Promise<boolean> {
+  let drive = false
+  let claimed = false
+  await mutateTask(
+    path.join(project.dataDir, `${id}.json`),
+    (t) => {
+      drive = fn(t)
+    },
+    () => {
+      if (drive) claimed = claimTaskRun(project, id)
+    },
+  )
+  if (claimed) void driveClaimedTask(project, id)
+  return drive
+}
+
 // Tell the daemon a task is done with its checkout, once nothing can still
 // need it: landed, archived, or managed by a task that has ended (see
 // checkoutReleasable); no drainer; no run or open ride — archive's
@@ -1138,19 +1160,16 @@ async function launchTask(
   trigger: LaunchTrigger,
 ): Promise<boolean> {
   const landed = trigger.kind === 'await' ? trigger.landed : undefined
-  const file = path.join(project.dataDir, `${id}.json`)
-  let go = false
-  let claimed = false
-  await mutateTask(file, (t) => {
+  return mutateThenDrive(project, id, (t) => {
     // Launch on the trigger that fired; the scheduler only calls us once one has.
     // A time or await clears both of those, so the OR fallback doesn't re-fire
     // the task after it's running.
-    if (running.has(taskKey(project.slug, id))) return
+    if (running.has(taskKey(project.slug, id))) return false
     const fire = trigger.kind === 'watch' ? trigger : undefined
     const watch = fire ? t.watch : undefined
     if (fire) {
-      if (!watch || watch.armedAt !== fire.armedAt || t.status === 'wedged') return
-    } else if (!t.scheduledFor && !t.waitingFor) return
+      if (!watch || watch.armedAt !== fire.armedAt || t.status === 'wedged') return false
+    } else if (!t.scheduledFor && !t.waitingFor) return false
     // Read before the deletes and the status change below erase what it reads.
     const prompted = hasOwnScheduledRide(t)
     // The caller resolved `landed` outside this lock, so the arm being cleared
@@ -1194,12 +1213,8 @@ async function launchTask(
         ;(t.queued ??= []).push('go ahead')
       }
     }
-    go = true
-  }, () => {
-    if (go) claimed = claimTaskRun(project, id)
-  }).catch(() => {})
-  if (claimed) void driveClaimedTask(project, id)
-  return go
+    return true
+  }).catch(() => false)
 }
 
 // Deliver a task's now-due scheduled messages (from `lander send --date/--wait`):
@@ -1212,7 +1227,6 @@ async function deliverScheduledMessages(
   id: string,
   now: number,
 ): Promise<void> {
-  const file = path.join(project.dataDir, `${id}.json`)
   // A message fires on its time and/or its await condition, whichever comes
   // first. Reading the awaited tasks' statuses is async, so resolve them up
   // front into a map and let the in-mutation due-check stay synchronous; a
@@ -1229,18 +1243,16 @@ async function deliverScheduledMessages(
     (m.deliverAt != null && Date.parse(m.deliverAt) <= now) ||
     ((m.waitFor?.length ?? 0) > 0 && m.waitFor!.every((w) => landed.get(w)))
 
-  let drive = false
-  let claimed = false
-  await mutateTask(file, (t) => {
+  await mutateThenDrive(project, id, (t) => {
     // A message waits for a launch that has not happened yet, or a wedged task's
     // deferred recovery — not for a ride the task scheduled for itself.
     if (!hasOwnScheduledRide(t)) {
-      if (t.scheduledFor && Date.parse(t.scheduledFor) > now) return
-      if (t.waitingFor?.length) return
+      if (t.scheduledFor && Date.parse(t.scheduledFor) > now) return false
+      if (t.waitingFor?.length) return false
     }
     const pending = t.scheduledMessages ?? []
     const due = pending.filter(isDue)
-    if (!due.length) return
+    if (!due.length) return false
     const rest = pending.filter((m) => !isDue(m))
     if (rest.length) t.scheduledMessages = rest
     else delete t.scheduledMessages
@@ -1251,13 +1263,8 @@ async function deliverScheduledMessages(
     // delivering turn mints a fresh assistant session — the deferred analog of
     // the immediate /relaunch endpoint.
     applyDueMessages(t, due, at)
-    drive = true
-  }, () => {
-    if (drive) claimed = claimTaskRun(project, id)
+    return true
   }).catch(() => {})
-  // Mirror the /messages endpoint: a run already in flight drains the queue when
-  // it finishes; otherwise start a drainer now.
-  if (claimed) void driveClaimedTask(project, id)
 }
 
 // Deliver a task's fired `--await`s: wake each task that asked with lander's
@@ -1469,17 +1476,13 @@ async function deliverChildResults(
   if (!wakeDue(parent, family, now)) return
   // Its own work has ended, so the turn would only be stopped.
   if (await endedManager(project, family.tasks.get(parent) as Task)) return
-  let drive = false
-  let claimed = false
-  await mutateTask(path.join(project.dataDir, `${parent}.json`), (t) => {
-    if (t.status !== 'riding' || t.runId || openRide(t) || t.queued?.length) return
+  await mutateThenDrive(project, parent, (t) => {
+    if (t.status !== 'riding' || t.runId || openRide(t) || t.queued?.length) return false
     const at = new Date().toISOString()
-    drive = queueChildResults(t, family, at)
-    if (drive) t.updatedAt = at
-  }, () => {
-    if (drive) claimed = claimTaskRun(project, parent)
+    if (!queueChildResults(t, family, at)) return false
+    t.updatedAt = at
+    return true
   }).catch(() => {})
-  if (claimed) void driveClaimedTask(project, parent)
 }
 
 // The tasks whose `send --await` to this task has an answer on the way. A deferred
@@ -1507,13 +1510,11 @@ async function wakeNotified(
   // Nor is one whose manager has ended, whose turn would only be wedged.
   if (await endedManager(project, target)) return
 
-  let drive = false
-  let claimed = false
-  await mutateTask(path.join(project.dataDir, `${to}.json`), (t) => {
-    if (t.status === 'landed') return
+  await mutateThenDrive(project, to, (t) => {
+    if (t.status === 'landed') return false
     const seen = answer ? (t.childrenSeen?.[answer.child] ?? '') : ''
     // The parent has read this answer, or been delivered it, in the meantime.
-    if (answer && seen >= answer.endedAt) return
+    if (answer && seen >= answer.endedAt) return false
     const at = new Date().toISOString()
     // Treated as a message from another task (POST /messages carries the
     // reasoning). A notified task has always run, so only its time can go.
@@ -1525,11 +1526,8 @@ async function wakeNotified(
     // this answer is repeated when that ride is delivered.
     if (answer && seen >= answer.previousEndedAt)
       markChildrenSeen(t, { [answer.child]: answer.endedAt })
-    drive = true
-  }, () => {
-    if (drive) claimed = claimTaskRun(project, to)
+    return true
   }).catch(() => {})
-  if (claimed) void driveClaimedTask(project, to)
 }
 
 // Scan every project for scheduled tasks whose launch time has arrived and run
@@ -3092,8 +3090,11 @@ app.post('/api/:project/tasks/:id/relaunch', async (c) => {
 
     // Immediate (A): seal now and queue the message for the fresh session. A
     // repeat spec arms the first successor off this delivery.
-    let relaunchClaimed = false
-    await mutateTask(file, (t) => {
+    // The normal path is a mid-turn call, where the pair-keyed running claim exists:
+    // the in-flight drainer picks up the queued message and the sealed session
+    // mints a fresh one. If nothing is running (e.g. relaunching a rested/landed
+    // task), start a drainer now.
+    await mutateThenDrive(project, id, (t) => {
       applyRelaunch(t, rawMessage, at, {
         repeat,
         flow,
@@ -3102,14 +3103,8 @@ app.post('/api/:project/tasks/:id/relaunch', async (c) => {
       // wedged/landed task, and this covers the advisory ask on a task that was
       // riding all along, where there's no crossing to carry the rule.
       withdrawOpenAsks(t)
-    }, () => {
-      relaunchClaimed = claimTaskRun(project, id)
+      return true
     })
-    // The normal path is a mid-turn call, where the pair-keyed running claim exists:
-    // the in-flight drainer picks up the queued message and the sealed session
-    // mints a fresh one. If nothing is running (e.g. relaunching a rested/landed
-    // task), start a drainer now.
-    if (relaunchClaimed) void driveClaimedTask(project, id)
 
     const updated = await readTask(project.dataDir, id)
     if (!updated) return c.json({ error: await noSuchTask(project, id) }, 404)
@@ -3545,12 +3540,10 @@ app.post('/api/:project/tasks/:id/messages', async (c) => {
     }
 
     const now = new Date().toISOString()
-    // Through mutateTask (fresh read under the per-file lock) so queueing the
-    // message can't clobber a run that's streaming into the same task — the
-    // comment below notes a run may already be in flight.
-    let claimed = false
+    // If a run is already in flight it will drain this message when it
+    // finishes; otherwise start a drainer to resume the session now.
     let targetTitle = task.title
-    await mutateTask(file, (t) => {
+    await mutateThenDrive(project, id, (t) => {
       targetTitle = t.title
       const ownRide = hasOwnScheduledRide(t)
       reviveRiding(t, now)
@@ -3587,13 +3580,8 @@ app.post('/api/:project/tasks/:id/messages', async (c) => {
       // `lander ask` left a question open on a task that never stopped riding,
       // and answering it by just typing instead is the documented way out.
       withdrawOpenAsks(t)
-    }, () => {
-      claimed = claimTaskRun(project, id)
+      return true
     })
-
-    // If a run is already in flight it will drain this message when it
-    // finishes; otherwise start a drainer to resume the session now.
-    if (claimed) void driveClaimedTask(project, id)
 
     await recordPrincipalTaskAction(
       principal,
@@ -3716,7 +3704,6 @@ app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
     const id = c.req.param('id')
     if (!TASK_ID.test(id)) return c.json({ error: 'invalid task id' }, 400)
     const askId = c.req.param('askId')
-    const file = path.join(project.dataDir, `${id}.json`)
     if (!(await readTask(project.dataDir, id)))
       return c.json({ error: await noSuchTask(project, id) }, 404)
 
@@ -3729,9 +3716,7 @@ app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
 
     const now = new Date().toISOString()
     let fail: { error: string; status: 404 | 409 | 400 } | undefined
-    let defer = false
-    let claimed = false
-    await mutateTask(file, (t) => {
+    await mutateThenDrive(project, id, (t) => {
       // An open retry ask's relaunch option names a flow that has to still be
       // provided now, not just when the ask was raised.
       const target = askItems(t).find((a) => a.id === askId)
@@ -3743,19 +3728,19 @@ app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
         const resolved = resolveNewTaskFlow(project.slug, relaunch.flow)
         if ('error' in resolved) {
           fail = { error: resolved.error, status: 400 }
-          return
+          return false
         }
         relaunch = { flow: resolved.flow }
       }
       const res = answerAsk(t, askId, { optionId, text, at: now })
       if (!res.ok) {
         fail = { error: res.error, status: res.status }
-        return
+        return false
       }
       const ask = res.ask
       const opt = chosenOption(ask)
       const scheduleAt = opt?.at
-      defer = !!scheduleAt && Date.parse(scheduleAt) > Date.now()
+      const defer = !!scheduleAt && Date.parse(scheduleAt) > Date.now()
       // A platform retry ask drives its own turn instead of a generic delivery:
       // retry-now recovers from the `retry` stash immediately (a nudge or the
       // prompts re-sent), retry-at-reset (a future option `at`) schedules that
@@ -3765,7 +3750,7 @@ app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
           applyRelaunch(t, relaunchBrief(t.id), now, relaunch)
           withdrawOpenAsks(t)
         } else applyRetryRecovery(t, { defer, resetsAt: scheduleAt, now })
-        return
+        return !defer
       }
       // Deliver the answer as a visible user message so it appears in the
       // re-entry prompt; a plain answer's text is queued for the session.
@@ -3785,12 +3770,12 @@ app.post('/api/:project/tasks/:id/asks/:askId/answer', async (c) => {
           now,
         )
         t.updatedAt = now
-      } else reviveRiding(t, now)
-    }, () => {
-      if (!fail && !defer) claimed = claimTaskRun(project, id)
+        return false
+      }
+      reviveRiding(t, now)
+      return true
     })
     if (fail) return c.json({ error: fail.error }, fail.status)
-    if (claimed) void driveClaimedTask(project, id)
 
     const updated = await readTask(project.dataDir, id)
     if (!updated) return c.json({ error: await noSuchTask(project, id) }, 404)
