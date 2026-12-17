@@ -1,16 +1,18 @@
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  expect,
-} from 'vitest'
+import { afterAll, beforeAll, beforeEach, expect, vi } from 'vitest'
 import { normalizeProjectPath, projectSlug } from './projects'
 import { setAnnouncedFlows } from './flows'
 import { observeWrites } from './store'
 import type { FlowAnnouncement } from './protocol'
+
+// Naming an untitled task would otherwise spawn the real `claude` CLI. A
+// failed naming leaves the task as created: "…", flagged for a retry.
+vi.mock('./title', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./title')>()),
+  generateTitle: vi.fn(async () => null),
+}))
 
 export const TEST_FLOWS: FlowAnnouncement[] = [
   {
