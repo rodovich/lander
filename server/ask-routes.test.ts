@@ -1,67 +1,46 @@
-import { readFile, writeFile } from 'node:fs/promises'
-import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   AT,
+  type Raw,
   UI_TOKEN,
   app,
+  asksOf,
+  itemsOf,
   post,
+  readRaw,
+  seedTask,
   slug,
-  tasksDir,
+  taskAuth,
   writesDuring,
 } from './test-server'
 
 describe('asks', () => {
-  type Raw = Record<string, unknown>
-  const taskFile = (id: string) => path.join(tasksDir, `${id}.json`)
-  const readRaw = async (id: string): Promise<Raw> =>
-    JSON.parse(await readFile(taskFile(id), 'utf8'))
-  // Storage is the v2 item log now; project the ask/event/user-message items out
+  // Storage is the v2 item log now; project the event/user-message items out
   // for assertions that used to read the parallel asks[]/events[]/messages[].
-  const asksOf = (raw: Raw): Raw[] =>
-    ((raw.items as Raw[]) ?? []).filter((i) => i.kind === 'ask')
-  const eventsOf = (raw: Raw): Raw[] =>
-    ((raw.items as Raw[]) ?? []).filter((i) => i.kind === 'event')
+  const eventsOf = (raw: Raw): Raw[] => itemsOf(raw, 'event')
   const userMsgsOf = (raw: Raw): Raw[] =>
-    ((raw.items as Raw[]) ?? []).filter(
-      (i) => i.kind === 'message' && (i as Raw).role === 'user',
-    )
+    itemsOf(raw, 'message').filter((i) => i.role === 'user')
 
   // Seed a wedged task on disk with a token, so a create/answer has an owner and
   // (for answer tests) an ask already open. Ask fixtures are written in the
   // ask-payload form (`asks: [openAsk()]`) for readability and folded here into
   // the ask items storage actually holds.
-  async function seedTask(id: string, over: Raw = {}): Promise<void> {
+  async function seedAskTask(id: string, over: Raw = {}): Promise<void> {
     const { asks, items, ...rest } = over as Raw & { asks?: Raw[]; items?: Raw[] }
     const askItems = (asks ?? []).map(({ createdAt, ...ask }) => ({
       ...ask,
       at: createdAt,
       kind: 'ask',
     }))
-    await writeFile(
-      taskFile(id),
-      JSON.stringify(
-        {
-          id,
-          title: 'Ask task',
-          status: 'riding',
-          createdAt: AT,
-          updatedAt: AT,
-          token:`token-${id}`,
-          shape: 2,
-          rides: [],
-          ...rest,
-          items: [
-            ...(items ?? [
-              { id: 'u0', at: AT, kind: 'message', role: 'user', text: 'go' },
-            ]),
-            ...askItems,
-          ],
-        },
-        null,
-        2,
-      ),
-    )
+    await seedTask(id, {
+      ...rest,
+      items: [
+        ...(items ?? [
+          { id: 'u0', at: AT, kind: 'message', role: 'user', text: 'go' },
+        ]),
+        ...askItems,
+      ],
+    })
   }
 
   const choiceForm = {
@@ -85,11 +64,6 @@ describe('asks', () => {
   const headers = (h: Record<string, string>) => ({
     'content-type': 'application/json',
     ...h,
-  })
-  const taskAuth = (id: string) => ({
-    'x-lander-task': id,
-    'x-lander-project': slug,
-    'x-lander-token': `token-${id}`,
   })
 
   async function create(
@@ -119,7 +93,7 @@ describe('asks', () => {
 
   it('creates a task-blocking ask, wedging the task in the same write', async () => {
     const id = 'ask-create'
-    await seedTask(id)
+    await seedAskTask(id)
     const res = await create(id, { prompt: 'Deploy?', form: choiceForm })
     expect(res.status).toBe(201)
     const { ask } = (await res.json()) as { ask: { id: string; state: string } }
@@ -134,11 +108,11 @@ describe('asks', () => {
 
   it('lets the task itself raise its ask but rejects a foreign task and anon', async () => {
     const id = 'ask-create-auth'
-    await seedTask(id)
+    await seedAskTask(id)
     const mine = await create(id, { prompt: 'p', form: choiceForm }, taskAuth(id))
     expect(mine.status).toBe(201)
 
-    await seedTask('ask-other')
+    await seedAskTask('ask-other')
     const foreign = await create(
       id,
       { prompt: 'p', form: choiceForm },
@@ -151,7 +125,7 @@ describe('asks', () => {
 
   it('creates a promptless ask (the agent message is the question)', async () => {
     const id = 'ask-create-noprompt'
-    await seedTask(id)
+    await seedAskTask(id)
     const res = await create(id, { form: choiceForm })
     expect(res.status).toBe(201)
     const { ask } = (await res.json()) as { ask: { prompt?: string } }
@@ -165,7 +139,7 @@ describe('asks', () => {
     // must anchor to the ride that raised it, not to a stale message from a
     // previous turn (where the form would render in the wrong bubble).
     const id = 'ask-create-anchor'
-    await seedTask(id, {
+    await seedAskTask(id, {
       shape: 2,
       items: [
         {
@@ -190,14 +164,14 @@ describe('asks', () => {
 
   it('leaves an ask raised with no ride in flight unanchored', async () => {
     const id = 'ask-create-no-ride'
-    await seedTask(id, { shape: 2, items: [], rides: [] })
+    await seedAskTask(id, { shape: 2, items: [], rides: [] })
     expect((await create(id, { form: choiceForm })).status).toBe(201)
     expect(asksOf(await readRaw(id))[0].rideId).toBeUndefined()
   })
 
   it('400s a malformed form or an unimplemented blocking level', async () => {
     const id = 'ask-create-valid'
-    await seedTask(id)
+    await seedAskTask(id)
     expect(
       (await create(id, { form: { type: 'choice', options: [] } })).status,
     ).toBe(400)
@@ -208,7 +182,7 @@ describe('asks', () => {
 
   it('creates an advisory (blocking:none) ask without wedging', async () => {
     const id = 'ask-create-none'
-    await seedTask(id) // default status: 'riding'
+    await seedAskTask(id) // default status: 'riding'
     const res = await create(id, { form: choiceForm, blocking: 'none' })
     expect(res.status).toBe(201)
     const { ask } = (await res.json()) as {
@@ -224,7 +198,7 @@ describe('asks', () => {
 
   it('withdraws the prior open ask when a fresh one supersedes it (last-in-turn wins)', async () => {
     const id = 'ask-create-supersede'
-    await seedTask(id, { status: 'wedged', asks: [openAsk()] })
+    await seedAskTask(id, { status: 'wedged', asks: [openAsk()] })
     const res = await create(id, { form: choiceForm, blocking: 'none' })
     expect(res.status).toBe(201)
     const asks = asksOf(await readRaw(id))
@@ -238,7 +212,7 @@ describe('asks', () => {
 
   it('answers an advisory ask: delivers the bare value, delivery queued to ride', async () => {
     const id = 'ask-answer-none'
-    await seedTask(id, {
+    await seedAskTask(id, {
       status: 'paced',
       // Promptless (the agent message was the question), like an agent wedge.
       asks: [openAsk({ blocking: 'none', prompt: undefined })],
@@ -249,7 +223,7 @@ describe('asks', () => {
     // Stored `riding` with no open ride (no daemon in-test to start one) serves as
     // `paced`; the queued delivery below rides it as soon as a daemon picks it up.
     expect(body.status).toBe('paced')
-    const asks = body.items.filter((it) => it.kind === 'ask')
+    const asks = asksOf(body)
     expect(asks[0].state).toBe('answered')
     // A promptless ask delivers the bare chosen label as the next user message.
     const userItems = body.items.filter(
@@ -263,14 +237,14 @@ describe('asks', () => {
 
   it('answers immediately: un-wedges, queues the delivery, marks the ask answered', async () => {
     const id = 'ask-answer'
-    await seedTask(id, { status: 'wedged', asks: [openAsk()] })
+    await seedAskTask(id, { status: 'wedged', asks: [openAsk()] })
     const res = await answer(id, 'ask-seed-0', { optionId: 'b' })
     expect(res.status).toBe(200)
     const body = (await res.json()) as { status: string; items: Raw[] }
     // Un-wedges to stored `riding`; with no open ride yet (no daemon in-test) that
     // serves as `paced`, and the queued delivery rides once a daemon picks it up.
     expect(body.status).toBe('paced')
-    const asks = body.items.filter((it) => it.kind === 'ask')
+    const asks = asksOf(body)
     expect(asks[0].state).toBe('answered')
     // The delivery is appended as a queued user message carrying the chosen label.
     const userItems = body.items.filter(
@@ -287,7 +261,7 @@ describe('asks', () => {
   it('answers with a future-at option: stays wedged and schedules the delivery', async () => {
     const id = 'ask-answer-sched'
     const resetsAt = '2099-01-01T00:00:00.000Z'
-    await seedTask(id, {
+    await seedAskTask(id, {
       status: 'wedged',
       asks: [
         openAsk({
@@ -314,7 +288,7 @@ describe('asks', () => {
 
   it('gates answering to the UI, 404s an unknown ask, and 409s a non-open one', async () => {
     const id = 'ask-answer-auth'
-    await seedTask(id, { status: 'wedged', asks: [openAsk()] })
+    await seedAskTask(id, { status: 'wedged', asks: [openAsk()] })
     const asTask = await answer(id, 'ask-seed-0', { optionId: 'a' }, taskAuth(id))
     expect(asTask.status).toBe(403)
 
@@ -327,7 +301,7 @@ describe('asks', () => {
 
   it('withdraws an open ask when a fresh message supersedes it', async () => {
     const id = 'ask-withdraw-msg'
-    await seedTask(id, { status: 'wedged', asks: [openAsk()] })
+    await seedAskTask(id, { status: 'wedged', asks: [openAsk()] })
     const res = await post(`/api/${slug}/tasks/${id}/messages`, {
       message: 'never mind, do this instead',
     })
@@ -339,7 +313,7 @@ describe('asks', () => {
 
   it('withdraws an open ask when the task is manually moved off wedged', async () => {
     const id = 'ask-withdraw-patch'
-    await seedTask(id, { status: 'wedged', asks: [openAsk()] })
+    await seedAskTask(id, { status: 'wedged', asks: [openAsk()] })
     const res = await app.request(`/api/${slug}/tasks/${id}`, {
       method: 'PATCH',
       headers: headers({ 'x-lander-ui-token': UI_TOKEN }),
@@ -356,7 +330,7 @@ describe('asks', () => {
   // conversation.
   it('withdraws an open ask when a scheduled wakeup resumes the task', async () => {
     const id = 'ask-withdraw-launch'
-    await seedTask(id, {
+    await seedAskTask(id, {
       status: 'wedged',
       scheduledFor: AT,
       // A turn already ran (a settled ride), so the wakeup drives the synthetic
@@ -384,7 +358,7 @@ describe('asks', () => {
   // themselves. `ride` from a wedge is one that used to miss it.
   it('withdraws an open ask when a wedged task arms a ride', async () => {
     const id = 'ask-withdraw-ride'
-    await seedTask(id, { status: 'wedged', asks: [openAsk()] })
+    await seedAskTask(id, { status: 'wedged', asks: [openAsk()] })
     const res = await post(`/api/${slug}/tasks/${id}/ride`, { time: 30 })
     expect(res.status).toBe(200)
     const raw = await readRaw(id)
@@ -395,7 +369,7 @@ describe('asks', () => {
   // question still up is the whole point of it — no crossing, no withdrawal.
   it('keeps an advisory ask open when a riding task arms a ride', async () => {
     const id = 'ask-advisory-ride'
-    await seedTask(id, {
+    await seedAskTask(id, {
       status: 'riding',
       asks: [openAsk({ blocking: 'none' })],
     })
@@ -406,7 +380,7 @@ describe('asks', () => {
   })
   it('withdraws an open ask when the task is relaunched', async () => {
     const id = 'ask-withdraw-relaunch'
-    await seedTask(id, { status: 'wedged', asks: [openAsk()] })
+    await seedAskTask(id, { status: 'wedged', asks: [openAsk()] })
     const res = await post(`/api/${slug}/tasks/${id}/relaunch`, {
       message: 'start over',
     })
@@ -416,7 +390,7 @@ describe('asks', () => {
   })
   it('refuses a relaunch into a flow no daemon provides, sealing nothing', async () => {
     const id = 'relaunch-unknown-flow'
-    await seedTask(id, { status: 'wedged', sessionId: 'sess-kept' })
+    await seedAskTask(id, { status: 'wedged', sessionId: 'sess-kept' })
     const res = await post(`/api/${slug}/tasks/${id}/relaunch`, {
       message: 'start over',
       flow: 'no-such-flow',
@@ -441,7 +415,7 @@ describe('asks', () => {
 
   it('answers retry-now on a committed wedge: nudges the session and un-wedges', async () => {
     const id = 'ask-retry-committed'
-    await seedTask(id, {
+    await seedAskTask(id, {
       status: 'wedged',
       retry: { committed: true, prompts: ['do the thing'] },
       asks: [retryAsk()],
@@ -476,7 +450,7 @@ describe('asks', () => {
 
   it('answers relaunch-retry: hands the failed turn to a fresh session', async () => {
     const id = 'ask-relaunch-retry'
-    await seedTask(id, {
+    await seedAskTask(id, {
       status: 'wedged',
       sessionId: 'sess-expired',
       retry: { committed: true, prompts: ['do the thing'] },
@@ -496,7 +470,7 @@ describe('asks', () => {
 
   it('refuses a relaunch-retry into a flow no daemon provides, leaving the ask open', async () => {
     const id = 'ask-relaunch-retry-gone'
-    await seedTask(id, {
+    await seedAskTask(id, {
       status: 'wedged',
       sessionId: 'sess-kept',
       retry: { committed: true, prompts: ['do the thing'] },
@@ -511,7 +485,7 @@ describe('asks', () => {
 
   it('answers retry-now on an uncommitted wedge: re-sends the un-received prompts', async () => {
     const id = 'ask-retry-resend'
-    await seedTask(id, {
+    await seedAskTask(id, {
       status: 'wedged',
       retry: { committed: false, prompts: ['first', 'second'] },
       asks: [retryAsk({ form: { type: 'choice', options: [{ id: 'retry-now', label: 'Resend' }] } })],
@@ -528,7 +502,7 @@ describe('asks', () => {
   it('answers retry-at-reset: stays wedged and schedules the recovery for the reset', async () => {
     const id = 'ask-retry-deferred'
     const resetsAt = '2099-01-01T00:00:00.000Z'
-    await seedTask(id, {
+    await seedAskTask(id, {
       status: 'wedged',
       retry: { committed: true, prompts: ['do it'], resetsAt },
       asks: [

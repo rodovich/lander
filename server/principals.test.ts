@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -11,8 +11,10 @@ import {
   readTaskField,
   secondSlug,
   secondTasksDir,
+  seedTask,
   settled,
   slug,
+  taskAuth,
   tasksDir,
 } from './test-server'
 
@@ -23,34 +25,6 @@ import {
 // gate that silently stopped denying would still pass every test written from
 // the allowed side.
 describe('privileged paths by principal', () => {
-  const seedTask = async (
-    id: string,
-    over: Record<string, unknown> = {},
-    taskDirectory = tasksDir,
-  ) => {
-    await writeFile(
-      path.join(taskDirectory, `${id}.json`),
-      JSON.stringify({
-        id,
-        title: 'Spawner',
-        status: 'riding',
-        createdAt: AT,
-        updatedAt: AT,
-        token:`token-${id}`,
-        shape: 2,
-        rides: [],
-        items: [{ id: 'u0', at: AT, kind: 'message', role: 'user', text: 'go' }],
-        ...over,
-      }),
-    )
-  }
-
-  const taskAuth = (id: string, token = `token-${id}`) => ({
-    'x-lander-task': id,
-    'x-lander-project': slug,
-    'x-lander-token': token,
-  })
-
   const create = (
     headers: Record<string, string>,
     body: Record<string, unknown> = {},

@@ -8,6 +8,7 @@ import {
   drained,
   post,
   projectDir,
+  readRaw,
   readTaskField,
   slug,
   tasksDir,
@@ -30,7 +31,7 @@ describe('server task provider behavior', () => {
   ])('inherits the parent driver (%s)', async (_label, provider, expected) => {
     const parent = await createTask('Parent driver')
     const file = path.join(tasksDir, `${parent.id}.json`)
-    const raw = JSON.parse(await readFile(file, 'utf8'))
+    const raw = await readRaw(parent.id)
     delete raw.flow
     delete raw.agent
     Object.assign(raw, provider)
@@ -41,7 +42,7 @@ describe('server task provider behavior', () => {
         'content-type': 'application/json',
         'x-lander-task': parent.id,
         'x-lander-project': slug,
-        'x-lander-token': raw.token,
+        'x-lander-token': raw.token as string,
       },
       body: JSON.stringify({ title: 'Inherited driver' }),
     })
@@ -55,16 +56,14 @@ describe('server task provider behavior', () => {
 
   it('honors an explicit flow over the parent driver', async () => {
     const parent = await createTask('Codex parent')
-    const raw = JSON.parse(
-      await readFile(path.join(tasksDir, `${parent.id}.json`), 'utf8'),
-    )
+    const raw = await readRaw(parent.id)
     const res = await app.request(`/api/${slug}/tasks`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         'x-lander-task': parent.id,
         'x-lander-project': slug,
-        'x-lander-token': raw.token,
+        'x-lander-token': raw.token as string,
       },
       body: JSON.stringify({ title: 'Claude child', flow: 'claude' }),
     })
@@ -250,7 +249,7 @@ describe('server task provider behavior', () => {
     // correctly, and nothing this test is about: the subject is the summary
     // projection over the archived pool.
     const file = path.join(tasksDir, `${gone.id}.json`)
-    const record = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>
+    const record = await readRaw(gone.id)
     record.items = [
       {
         id: 'u1',
@@ -298,7 +297,7 @@ describe('server task provider behavior', () => {
     })
     const writeItems = async (id: string, items: unknown[]) => {
       const file = path.join(tasksDir, `${id}.json`)
-      const record = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>
+      const record = await readRaw(id)
       await writeFile(file, JSON.stringify({ ...record, items }))
     }
     const hit = await createTask('Search hit')
@@ -370,11 +369,11 @@ describe('server task provider behavior', () => {
 
   it('lets only the browser control an app or read its log', async () => {
     const task = await createTask('Agent and app')
-    const raw = JSON.parse(await readFile(path.join(tasksDir, `${task.id}.json`), 'utf8'))
+    const raw = await readRaw(task.id)
     const asTask = {
       'x-lander-task': task.id,
       'x-lander-project': slug,
-      'x-lander-token': raw.token,
+      'x-lander-token': raw.token as string,
     }
     const start = await app.request(`/api/${slug}/tasks/${task.id}/app/start`, {
       method: 'POST',
@@ -492,9 +491,7 @@ describe('server task provider behavior', () => {
     expect(await res.json()).toEqual({
       error: 'Task permission grants are not supported for codex tasks.',
     })
-    const raw = JSON.parse(
-      await readFile(path.join(tasksDir, `${task.id}.json`), 'utf8'),
-    )
+    const raw = await readRaw(task.id)
     expect(raw.allow).toBeUndefined()
   })
 
@@ -526,7 +523,7 @@ describe('server task provider behavior', () => {
     const sealedAs = async (rideFlow: string) => {
       const task = await createTask(`Sealed ${rideFlow} cwd task`)
       const file = path.join(tasksDir, `${task.id}.json`)
-      const raw = JSON.parse(await readFile(file, 'utf8'))
+      const raw = await readRaw(task.id)
       await writeFile(
         file,
         JSON.stringify({

@@ -1,13 +1,17 @@
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   AT,
+  type Raw,
   UI_TOKEN,
   app,
   dataRoot,
   post,
+  readRaw,
+  seedTask,
   slug,
+  taskAuth,
   tasksDir,
 } from './test-server'
 
@@ -114,9 +118,9 @@ describe('attachments', () => {
       attachments: [attachment.id],
     })
     expect(res.status).toBe(200)
-    const raw = JSON.parse(
-      await readFile(path.join(tasksDir, `${pacedId}.json`), 'utf8'),
-    )
+    const raw = (await readRaw(pacedId)) as {
+      scheduledMessages: { attachments: { id: string }[] }[]
+    }
     expect(raw.scheduledMessages[0].attachments).toHaveLength(1)
     expect(raw.scheduledMessages[0].attachments[0].id).toBe(attachment.id)
   })
@@ -135,41 +139,24 @@ describe('attachments', () => {
 describe('task attachments (a task attaching its own output)', () => {
   const attachmentsDir = () => path.join(dataRoot, 'attachments')
 
-  async function seedTask(
-    id: string,
-    over: Record<string, unknown> = {},
-  ): Promise<void> {
-    await writeFile(
-      path.join(tasksDir, `${id}.json`),
-      JSON.stringify(
+  // Mid-ride, with the flow already speaking: the turn an attachment lands on.
+  const seedRiding = (id: string, over: Raw = {}) =>
+    seedTask(id, {
+      runId: `run-${id}`,
+      rides: [{ id: `run-${id}`, startedAt: AT }],
+      items: [
+        { id: 'u0', at: AT, kind: 'message', role: 'user', text: 'make a file' },
         {
-          id,
-          title: 'Output task',
-          status: 'riding',
-          createdAt: AT,
-          updatedAt: AT,
-          token:`token-${id}`,
-          runId: `run-${id}`,
-          shape: 2,
-          rides: [{ id: `run-${id}`, startedAt: AT }],
-          items: [
-            { id: 'u0', at: AT, kind: 'message', role: 'user', text: 'make a file' },
-            {
-              id: 'f0',
-              at: AT,
-              rideId: `run-${id}`,
-              kind: 'message',
-              role: 'flow',
-              text: 'working',
-            },
-          ],
-          ...over,
+          id: 'f0',
+          at: AT,
+          rideId: `run-${id}`,
+          kind: 'message',
+          role: 'flow',
+          text: 'working',
         },
-        null,
-        2,
-      ),
-    )
-  }
+      ],
+      ...over,
+    })
 
   const attach = (
     id: string,
@@ -177,12 +164,9 @@ describe('task attachments (a task attaching its own output)', () => {
     opts: { headers?: Record<string, string> } = {},
   ) => postFile(`/tasks/${id}/attachments`, file, opts.headers)
 
-  const raw = async (id: string) =>
-    JSON.parse(await readFile(path.join(tasksDir, `${id}.json`), 'utf8'))
-
   it('stores the blob and records the ref on the generating flow item', async () => {
     const id = 'att-basic'
-    await seedTask(id)
+    await seedRiding(id)
     const res = await attach(id, {
       name: 'out.txt',
       type: 'text/plain',
@@ -197,7 +181,7 @@ describe('task attachments (a task attaching its own output)', () => {
     expect(attachment.name).toBe('out.txt')
     expect(attachment.size).toBe(3)
 
-    const t = await raw(id)
+    const t = await readRaw(id)
     const flow = (t.items as { role?: string; attachments?: { id: string }[] }[]).find(
       (i) => i.role === 'flow',
     )!
@@ -214,7 +198,7 @@ describe('task attachments (a task attaching its own output)', () => {
 
   it('keeps both versions when one name is attached twice', async () => {
     const id = 'att-twice'
-    await seedTask(id)
+    await seedRiding(id)
     const a = (await (
       await attach(id, { name: 'r.txt', type: 'text/plain', bytes: new Uint8Array([1]) })
     ).json()) as { attachment: { id: string; size: number } }
@@ -224,7 +208,7 @@ describe('task attachments (a task attaching its own output)', () => {
     expect(a.attachment.id).not.toBe(b.attachment.id)
 
     // Two refs, each its own size — not one slot collapsing to the latest.
-    const t = await raw(id)
+    const t = await readRaw(id)
     const flow = (t.items as { role?: string; attachments?: { id: string; size: number }[] }[]).find(
       (i) => i.role === 'flow',
     )!
@@ -239,7 +223,7 @@ describe('task attachments (a task attaching its own output)', () => {
 
   it('opens a flow item when the ride has produced nothing yet', async () => {
     const id = 'att-prespeech'
-    await seedTask(id, {
+    await seedRiding(id, {
       items: [{ id: 'u0', at: AT, kind: 'message', role: 'user', text: 'go' }],
     })
     const res = await attach(id, {
@@ -250,7 +234,7 @@ describe('task attachments (a task attaching its own output)', () => {
     expect(res.status).toBe(201)
     expect(((await res.json()) as { hosted: boolean }).hosted).toBe(true)
 
-    const t = await raw(id)
+    const t = await readRaw(id)
     const flow = (t.items as { role?: string; rideId?: string; attachments?: unknown[] }[]).find(
       (i) => i.role === 'flow',
     )!
@@ -261,19 +245,13 @@ describe('task attachments (a task attaching its own output)', () => {
   it('lets the task itself attach, and refuses a sibling task', async () => {
     const id = 'att-self'
     const other = 'att-other'
-    await seedTask(id)
-    await seedTask(other)
+    await seedRiding(id)
+    await seedRiding(other)
 
     const own = await attach(
       id,
       { name: 'mine.txt', type: 'text/plain', bytes: new Uint8Array([1]) },
-      {
-        headers: {
-          'x-lander-token': `token-${id}`,
-          'x-lander-task': id,
-          'x-lander-project': slug,
-        },
-      },
+      { headers: taskAuth(id) },
     )
     expect(own.status).toBe(201)
 
@@ -282,13 +260,7 @@ describe('task attachments (a task attaching its own output)', () => {
     const forged = await attach(
       id,
       { name: 'forged.txt', type: 'text/plain', bytes: new Uint8Array([1]) },
-      {
-        headers: {
-          'x-lander-token': `token-${other}`,
-          'x-lander-task': other,
-          'x-lander-project': slug,
-        },
-      },
+      { headers: taskAuth(other) },
     )
     expect(forged.status).toBe(403)
 
@@ -299,7 +271,7 @@ describe('task attachments (a task attaching its own output)', () => {
     )
     expect(anon.status).toBe(401)
 
-    const t = await raw(id)
+    const t = await readRaw(id)
     const flow = (t.items as { role?: string; attachments?: { name: string }[] }[]).find(
       (i) => i.role === 'flow',
     )!

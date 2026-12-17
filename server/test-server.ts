@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, expect, vi } from 'vitest'
@@ -80,16 +80,85 @@ export async function post(pathname: string, body: unknown): Promise<Response> {
   })
 }
 
+export type Raw = Record<string, unknown>
+
+export async function readRaw(id: string, dir = tasksDir): Promise<Raw> {
+  return JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8'))
+}
+
 export async function readTaskField(
   id: string,
   field: string,
   taskDirectory = tasksDir,
 ): Promise<unknown> {
-  const raw = JSON.parse(
-    await readFile(path.join(taskDirectory, `${id}.json`), 'utf8'),
-  )
-  return raw[field]
+  return (await readRaw(id, taskDirectory))[field]
 }
+
+export const itemsOf = (raw: Raw, kind: string): Raw[] =>
+  ((raw.items as Raw[]) ?? []).filter((i) => i.kind === kind)
+
+export const asksOf = (raw: Raw): Raw[] => itemsOf(raw, 'ask')
+
+export async function seedTask(
+  id: string,
+  fields: Raw = {},
+  dir = tasksDir,
+): Promise<void> {
+  await writeFile(
+    path.join(dir, `${id}.json`),
+    JSON.stringify({
+      id,
+      title: 'Seeded task',
+      status: 'riding',
+      createdAt: AT,
+      updatedAt: AT,
+      token: `token-${id}`,
+      shape: 2,
+      rides: [],
+      items: [{ id: 'u0', at: AT, kind: 'message', role: 'user', text: 'go' }],
+      ...fields,
+    }),
+  )
+}
+
+export async function waitFor(pred: () => boolean, ms = 3000): Promise<void> {
+  const start = Date.now()
+  while (Date.now() - start < ms) {
+    if (pred()) return
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  throw new Error('waitFor timed out')
+}
+
+// Poll the persisted task file until `pred` holds (real timers only).
+export async function waitForRaw(
+  id: string,
+  pred: (raw: Raw) => boolean,
+  ms = 3000,
+): Promise<Raw> {
+  const start = Date.now()
+  let last: Raw | undefined
+  while (Date.now() - start < ms) {
+    last = await readRaw(id)
+    if (pred(last)) return last
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  // Say what the task actually looked like: "timed out" alone can't distinguish
+  // "the state never arrived" from "it arrived in a shape the predicate didn't
+  // match", and those want opposite fixes.
+  throw new Error(
+    `waitForRaw timed out after ${ms}ms; last saw ` +
+      `status=${String(last?.status)} runId=${String(last?.runId)} ` +
+      `retry=${JSON.stringify(last?.retry)}`,
+  )
+}
+
+// The headers a task's own `lander` CLI calls back with.
+export const taskAuth = (id: string, token = `token-${id}`) => ({
+  'x-lander-task': id,
+  'x-lander-project': slug,
+  'x-lander-token': token,
+})
 
 // A task's record once it has stopped moving: posting a message drives a turn
 // that settles asynchronously (there is no daemon in this suite, so it settles

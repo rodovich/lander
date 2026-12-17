@@ -1,12 +1,15 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { MAX_ACTION_TEXT } from './task-actions'
 import {
   AT,
+  type Raw,
   app,
   createTask,
+  itemsOf,
   post,
+  readRaw,
   secondSlug,
   secondTasksDir,
   settled,
@@ -16,7 +19,6 @@ import {
 } from './test-server'
 
 describe('acting task coordination history', () => {
-  type Raw = Record<string, unknown>
   type Action = Raw & {
     action: 'launch' | 'message' | 'status'
     target: { id: string; projectSlug: string; title?: string }
@@ -31,21 +33,11 @@ describe('acting task coordination history', () => {
     text?: string
   }
 
-  const rawTask = async (
-    id: string,
-    taskDirectory = tasksDir,
-  ): Promise<Raw> =>
-    JSON.parse(await readFile(path.join(taskDirectory, `${id}.json`), 'utf8'))
-
   const actions = async (
     id: string,
     taskDirectory = tasksDir,
-  ): Promise<Action[]> => {
-    const raw = await rawTask(id, taskDirectory)
-    return ((raw.items as Raw[]) ?? []).filter(
-      (item): item is Action => item.kind === 'task-action',
-    )
-  }
+  ): Promise<Action[]> =>
+    itemsOf(await readRaw(id, taskDirectory), 'task-action') as Action[]
 
   const asTask = async (
     actorId: string,
@@ -53,7 +45,7 @@ describe('acting task coordination history', () => {
     method: 'POST' | 'PATCH',
     body: unknown,
   ): Promise<Response> => {
-    const actor = await rawTask(actorId)
+    const actor = await readRaw(actorId)
     return app.request(pathname, {
       method,
       headers: {
@@ -76,7 +68,7 @@ describe('acting task coordination history', () => {
   it('records immediate, scheduled, and awaiting launches exactly once', async () => {
     const actor = await createTask('Launch action actor')
     const waiter = await createTask('Launch action condition')
-    const before = await rawTask(actor.id)
+    const before = await readRaw(actor.id)
 
     const immediate = await launchAs(actor.id, slug, {
       title: 'Immediate child',
@@ -133,7 +125,7 @@ describe('acting task coordination history', () => {
       target: { projectSlug: slug, title: 'Title-only child' },
     })
     expect(rows[3].trigger).toBeUndefined()
-    expect((await rawTask(actor.id)).updatedAt).toBe(before.updatedAt)
+    expect((await readRaw(actor.id)).updatedAt).toBe(before.updatedAt)
   })
 
   it.each([
@@ -144,7 +136,7 @@ describe('acting task coordination history', () => {
     const child = await launchAs(actor.id, slug, { title: 'Child', ...flags })
     expect(child.status).toBe(201)
     const childId = ((await child.json()) as { id: string }).id
-    expect((await rawTask(childId)).managed).toBe(expected)
+    expect((await readRaw(childId)).managed).toBe(expected)
   })
 
   it('refuses a task landing itself while a managed task it launched is still working', async () => {
@@ -175,7 +167,7 @@ describe('acting task coordination history', () => {
     const refused = await land()
     expect(refused.status).toBe(409)
     expect(((await refused.json()) as { error: string }).error).toContain('tsk-working-child')
-    expect((await rawTask(actor.id)).status).not.toBe('landed')
+    expect((await readRaw(actor.id)).status).not.toBe('landed')
 
     await child({ status: 'landed' })
     expect((await land()).status).toBe(200)
@@ -185,7 +177,7 @@ describe('acting task coordination history', () => {
     const launch = async (by: string, flags: Record<string, unknown>) => {
       const res = await launchAs(by, slug, { title: 'Child', ...flags })
       expect(res.status).toBe(201)
-      return rawTask(((await res.json()) as { id: string }).id)
+      return readRaw(((await res.json()) as { id: string }).id)
     }
     const owner = await createTask('Worktree owner')
     const child = await launch(owner.id, { managed: true })
@@ -201,7 +193,7 @@ describe('acting task coordination history', () => {
     const scheduled = await createTask('Scheduled recipient')
     const awaiting = await createTask('Awaiting recipient')
     const waiter = await createTask('Message action condition')
-    const before = await rawTask(actor.id)
+    const before = await readRaw(actor.id)
 
     expect(
       (
@@ -261,7 +253,7 @@ describe('acting task coordination history', () => {
       },
       text: 'Awaiting secret body',
     })
-    expect((await rawTask(actor.id)).updatedAt).toBe(before.updatedAt)
+    expect((await readRaw(actor.id)).updatedAt).toBe(before.updatedAt)
   })
 
   it('records `send --await` on the message, and only for a sending task', async () => {
@@ -296,7 +288,7 @@ describe('acting task coordination history', () => {
       from: { task: actor.id, via: 'send' },
       notify: true,
     })
-    expect((await rawTask(deferred.id)).scheduledMessages).toEqual([
+    expect((await readRaw(deferred.id)).scheduledMessages).toEqual([
       expect.objectContaining({ text: 'Answer me later', notify: true }),
     ])
     expect(await lastUser(human.id)).not.toHaveProperty('notify')
@@ -324,7 +316,7 @@ describe('acting task coordination history', () => {
     expect(row.text).not.toContain(`From ${actor.id}:`)
     // The recipient's record holds the same words, with the sender beside them
     // rather than written into them.
-    const delivered = ((await rawTask(recipient.id)).items as Raw[]).at(-1) as {
+    const delivered = ((await readRaw(recipient.id)).items as Raw[]).at(-1) as {
       text: string
       from?: unknown
     }
@@ -360,7 +352,7 @@ describe('acting task coordination history', () => {
         )
       ).status,
     ).toBe(200)
-    expect((await rawTask(recipient.id)).scheduledMessages).toMatchObject([
+    expect((await readRaw(recipient.id)).scheduledMessages).toMatchObject([
       { from: { task: actor.id, via: 'send' } },
     ])
   })
@@ -378,7 +370,7 @@ describe('acting task coordination history', () => {
       (await post(`/api/${slug}/tasks/${actor.id}/messages`, { message: 'from the human' }))
         .status,
     ).toBe(200)
-    const users = ((await rawTask(actor.id)).items as Raw[]).filter(
+    const users = ((await readRaw(actor.id)).items as Raw[]).filter(
       (i) => i.kind === 'message' && i.role === 'user',
     )
     expect(users.map((u) => u.from)).toEqual(users.map(() => undefined))

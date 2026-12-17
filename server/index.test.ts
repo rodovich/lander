@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { clearAnnouncedFlows } from './flows'
@@ -9,7 +9,9 @@ import {
   app,
   createTask,
   post,
+  readRaw,
   readTaskField,
+  seedTask,
   slug,
   tasksDir,
 } from './test-server'
@@ -65,22 +67,6 @@ describe('flow registry endpoint', () => {
 // generateTitle enforces on the model's answer cannot be bypassed by typing.
 describe('the title length limit', () => {
   const ID = 'tsk-titled'
-  const seed = async (): Promise<void> => {
-    await writeFile(
-      path.join(tasksDir, `${ID}.json`),
-      JSON.stringify({
-        id: ID,
-        title: 'Short',
-        status: 'riding',
-        createdAt: AT,
-        updatedAt: AT,
-        token: `token-${ID}`,
-        shape: 2,
-        rides: [],
-        items: [{ id: 'u0', at: AT, kind: 'message', role: 'user', text: 'go' }],
-      }),
-    )
-  }
   const rename = (title: string) =>
     app.request(`/api/${slug}/tasks/${ID}`, {
       method: 'PATCH',
@@ -99,7 +85,7 @@ describe('the title length limit', () => {
   })
 
   it('refuses a rename over the limit, and takes one at it', async () => {
-    await seed()
+    await seedTask(ID, { title: 'Short' })
     expect((await rename('y'.repeat(TITLE_MAX_CHARS + 1))).status).toBe(400)
     expect(await readTaskField(ID, 'title')).toBe('Short')
     // Padding around the name does not count: it is trimmed before storing.
@@ -114,16 +100,13 @@ describe('the title length limit', () => {
 // "still needs a name" from the moment it is written, not once generation has
 // come back and failed.
 describe('a task born without a name', () => {
-  const record = async (id: string): Promise<Record<string, unknown>> =>
-    JSON.parse(await readFile(path.join(tasksDir, `${id}.json`), 'utf8'))
-
   // Read straight after the 201, before the naming child (seconds) can answer:
   // this is the state a process death during generation would leave behind.
   const launched = async (body: Record<string, unknown>) => {
     const res = await post(`/api/${slug}/tasks`, { flow: 'codex', ...body })
     expect(res.status).toBe(201)
     const { id } = (await res.json()) as { id: string }
-    return await record(id)
+    return await readRaw(id)
   }
 
   it('is flagged for a retry by the write that creates it', async () => {
@@ -145,9 +128,6 @@ describe('a task born without a name', () => {
 // that had ALREADY landed, and the scheduler will happily launch a landed task
 // even though the daemon's wake-delivery table answers one with "ack and drop".
 describe('landing disarms the task’s wakeups', () => {
-  const taskFile = (id: string) => path.join(tasksDir, `${id}.json`)
-  const readRaw = async (id: string): Promise<Record<string, unknown>> =>
-    JSON.parse(await readFile(taskFile(id), 'utf8'))
   const patch = (id: string, body: unknown) =>
     app.request(`/api/${slug}/tasks/${id}`, {
       method: 'PATCH',
@@ -156,23 +136,15 @@ describe('landing disarms the task’s wakeups', () => {
     })
 
   const seedArmed = (id: string) =>
-    writeFile(
-      taskFile(id),
-      JSON.stringify({
-        id,
-        title: 'Paced task',
-        status: 'riding',
-        // Overdue on purpose: the trigger is one scheduler sweep away from
-        // firing, which is exactly the state the seven observed cases were in.
-        scheduledFor: AT,
-        waitingFor: ['sibling-x'],
-        createdAt: AT,
-        updatedAt: AT,
-        shape: 2,
-        items: [],
-        rides: [{ id: 'r0', startedAt: AT, endedAt: AT, outcome: 'done' }],
-      }),
-    )
+    seedTask(id, {
+      title: 'Paced task',
+      // Overdue on purpose: the trigger is one scheduler sweep away from
+      // firing, which is exactly the state the seven observed cases were in.
+      scheduledFor: AT,
+      waitingFor: ['sibling-x'],
+      items: [],
+      rides: [{ id: 'r0', startedAt: AT, endedAt: AT, outcome: 'done' }],
+    })
 
   it('drops both triggers, so the wakeup can no longer launch it', async () => {
     const id = 'land-disarms'
@@ -273,7 +245,7 @@ describe('POST /api/:project/tasks/:id/seen and /unread', () => {
   it('marks all settled updates read while leaving the open ride uncounted', async () => {
     const { id } = await createTask('mark all read')
     const file = path.join(tasksDir, `${id}.json`)
-    const task = JSON.parse(await readFile(file, 'utf8'))
+    const task = await readRaw(id)
     const endedAt = '2026-01-01T00:01:00.000Z'
     const openAt = '2026-01-01T00:02:00.000Z'
     await writeFile(file, JSON.stringify({

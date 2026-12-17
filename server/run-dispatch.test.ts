@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
@@ -22,14 +22,21 @@ import { clearAnnouncedFlows } from './flows'
 import type { RevivedMarker, ScheduledRide } from './protocol'
 import {
   AT,
+  type Raw,
   TEST_FLOWS,
   UI_TOKEN,
   app,
+  asksOf,
   dataRoot,
   post,
+  readRaw,
   releaseCheckoutIfAtRest,
+  seedTask,
   slug,
+  taskAuth,
   tasksDir,
+  waitFor,
+  waitForRaw,
   writesDuring,
 } from './test-server'
 
@@ -57,62 +64,11 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
   // crash test (which ends the run by disconnecting, not interrupting).
   let answerInterrupt = false
 
-  type Raw = Record<string, unknown>
-  const waitFor = async (pred: () => boolean, ms = 3000): Promise<void> => {
-    const start = Date.now()
-    while (Date.now() - start < ms) {
-      if (pred()) return
-      await new Promise((r) => setTimeout(r, 10))
-    }
-    throw new Error('waitFor timed out')
-  }
-  const readRaw = async (id: string): Promise<Raw> =>
-    JSON.parse(await readFile(path.join(tasksDir, `${id}.json`), 'utf8'))
-  // Poll the persisted task file until `pred` holds (real timers only).
-  const waitForRaw = async (
-    id: string,
-    pred: (raw: Raw) => boolean,
-    ms = 3000,
-  ): Promise<Raw> => {
-    const start = Date.now()
-    let last: Raw | undefined
-    while (Date.now() - start < ms) {
-      last = await readRaw(id)
-      if (pred(last)) return last
-      await new Promise((r) => setTimeout(r, 10))
-    }
-    // Say what the task actually looked like: "timed out" alone can't distinguish
-    // "the state never arrived" from "it arrived in a shape the predicate didn't
-    // match", and those want opposite fixes.
-    throw new Error(
-      `waitForRaw timed out after ${ms}ms; last saw ` +
-        `status=${String(last?.status)} runId=${String(last?.runId)} ` +
-        `retry=${JSON.stringify(last?.retry)}`,
-    )
-  }
-  const asksOf = (raw: Raw): Raw[] =>
-    ((raw.items as Raw[]) ?? []).filter((i) => i.kind === 'ask')
   const startRuns = (id: string) =>
     received.filter((m) => m.type === 'start-run' && m.taskId === id)
 
-  async function seed(id: string, over: Raw = {}): Promise<void> {
-    await writeFile(
-      path.join(tasksDir, `${id}.json`),
-      JSON.stringify({
-        id,
-        flow: 'claude',
-        title: 'Kill task',
-        status: 'riding',
-        createdAt: AT,
-        updatedAt: AT,
-        token:`token-${id}`,
-        shape: 2,
-        items: [],
-        rides: [],
-        ...over,
-      }),
-    )
-  }
+  const seed = (id: string, over: Raw = {}) =>
+    seedTask(id, { flow: 'claude', items: [], ...over })
 
   // Connect (or reconnect) the fake daemon and wait until the server routes this
   // project's runs to it. Called once up front, and again by the tests that end by
@@ -341,22 +297,11 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
   // crash, and connecting a second one here would orphan a socket past teardown.
   it('rides flowState and its revision in on start-run', async () => {
     const id = 'flowstate-start'
-    await writeFile(
-      path.join(tasksDir, `${id}.json`),
-      JSON.stringify({
-        id,
-        flow: 'claude',
-        title: 'Stateful task',
-        status: 'idle',
-        createdAt: AT,
-        updatedAt: AT,
-        shape: 2,
-        items: [],
-        rides: [],
-        flowState: { sessionId: 'sess-kept', phase: 'reviewing' },
-        flowStateRev: 4,
-      }),
-    )
+    await seed(id, {
+      status: 'idle',
+      flowState: { sessionId: 'sess-kept', phase: 'reviewing' },
+      flowStateRev: 4,
+    })
 
     expect(
       (await post(`/api/${slug}/tasks/${id}/messages`, { message: 'go' })).status,
@@ -395,20 +340,7 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
   // tests that disconnect it.
   it('rides the revival marker in on start-run, once, then clears it', async () => {
     const id = 'revived-once'
-    await writeFile(
-      path.join(tasksDir, `${id}.json`),
-      JSON.stringify({
-        id,
-        flow: 'claude',
-        title: 'Wedged task',
-        status: 'wedged',
-        createdAt: AT,
-        updatedAt: AT,
-        shape: 2,
-        items: [],
-        rides: [],
-      }),
-    )
+    await seed(id, { status: 'wedged' })
 
     expect(
       (await post(`/api/${slug}/tasks/${id}/messages`, { message: 'go' })).status,
@@ -541,25 +473,15 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
   it('a human message clears a scheduled time, keeps the await, and says both', async () => {
     const id = 'revived-paced'
     const until = new Date(Date.now() + 3_600_000).toISOString()
-    await writeFile(
-      path.join(tasksDir, `${id}.json`),
-      JSON.stringify({
-        id,
-        flow: 'claude',
-        title: 'Paced task',
-        // Stored `riding` with no open ride IS paced — the collapsed
-        // vocabulary. Both triggers armed at once, which `lander ride --after
-        // --time` produces and which is the only way to watch the split.
-        status: 'riding',
-        scheduledFor: until,
-        waitingFor: ['sibling-x'],
-        createdAt: AT,
-        updatedAt: AT,
-        shape: 2,
-        items: [],
-        rides: [{ id: 'r0', startedAt: AT, endedAt: AT, outcome: 'done' }],
-      }),
-    )
+    await seed(id, {
+      // Stored `riding` with no open ride IS paced — the collapsed
+      // vocabulary. Both triggers armed at once, which `lander ride --after
+      // --time` produces and which is the only way to watch the split.
+      status: 'riding',
+      scheduledFor: until,
+      waitingFor: ['sibling-x'],
+      rides: [{ id: 'r0', startedAt: AT, endedAt: AT, outcome: 'done' }],
+    })
 
     expect(
       (await post(`/api/${slug}/tasks/${id}/messages`, { message: 'go' })).status,
@@ -594,9 +516,7 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
 
   const taskHeaders = (actor: string) => ({
     'content-type': 'application/json',
-    'x-lander-task': actor,
-    'x-lander-project': slug,
-    'x-lander-token': `token-${actor}`,
+    ...taskAuth(actor),
   })
   const sendAs = (sender: string, id: string, body: Record<string, unknown>) =>
     app.request(`/api/${slug}/tasks/${id}/messages`, {
@@ -1030,22 +950,11 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
   // daemon alone. A message drives the task, whose reattach is the `resume` path.
   it('names a restart when a reattached run is never claimed', async () => {
     const id = 'kill-restart'
-    await writeFile(
-      path.join(tasksDir, `${id}.json`),
-      JSON.stringify({
-        id,
-        flow: 'claude',
-        title: 'Kill task',
-        status: 'riding',
-        createdAt: AT,
-        updatedAt: AT,
-        shape: 2,
-        items: [],
-        rides: [{ id: 'r-restart', startedAt: AT }],
-        runId: 'run-kill-restart',
-        runCursor: 0,
-      }),
-    )
+    await seed(id, {
+      rides: [{ id: 'r-restart', startedAt: AT }],
+      runId: 'run-kill-restart',
+      runCursor: 0,
+    })
 
     // The run has no owner whatever the daemon's state, so the reattach arms the
     // grace; advance it on a fake clock until the crash lands.
@@ -1086,47 +995,7 @@ describe('flow dispatch gate', () => {
   let ws: WebSocket
   const received: Record<string, unknown>[] = []
 
-  const waitFor = async (pred: () => boolean, ms = 3000): Promise<void> => {
-    const start = Date.now()
-    while (Date.now() - start < ms) {
-      if (pred()) return
-      await new Promise((r) => setTimeout(r, 10))
-    }
-    throw new Error('waitFor timed out')
-  }
-  const readRaw = async (id: string): Promise<Record<string, unknown>> =>
-    JSON.parse(await readFile(path.join(tasksDir, `${id}.json`), 'utf8'))
-  const waitForRaw = async (
-    id: string,
-    pred: (raw: Record<string, unknown>) => boolean,
-    ms = 5000,
-  ): Promise<Record<string, unknown>> => {
-    const start = Date.now()
-    let last: Record<string, unknown> | undefined
-    while (Date.now() - start < ms) {
-      last = await readRaw(id)
-      if (pred(last)) return last
-      await new Promise((r) => setTimeout(r, 10))
-    }
-    throw new Error(`waitForRaw timed out; last status=${String(last?.status)}`)
-  }
-
-  async function seed(id: string, fields: Record<string, unknown>): Promise<void> {
-    await writeFile(
-      path.join(tasksDir, `${id}.json`),
-      JSON.stringify({
-        id,
-        title: 'Gate task',
-        status: 'riding',
-        createdAt: AT,
-        updatedAt: AT,
-        shape: 2,
-        items: [],
-        rides: [],
-        ...fields,
-      }),
-    )
-  }
+  const seed = (id: string, fields: Raw) => seedTask(id, { items: [], ...fields })
 
   // Announce exactly `flows`, so the gate has something real to disagree with.
   async function connect(flows: string[]): Promise<void> {
@@ -1198,13 +1067,13 @@ describe('flow dispatch gate', () => {
       (await post(`/api/${slug}/tasks/${id}/messages`, { message: 'go' })).status,
     ).toBe(200)
 
-    const raw = await waitForRaw(id, (r) => r.status === 'wedged')
+    const raw = await waitForRaw(id, (r) => r.status === 'wedged', 5000)
     // It wedged with a named cause rather than running as something else. The
     // retry ask carries the cause alone: no agent ran, so nothing is written in
     // its voice.
     const items = raw.items as Record<string, unknown>[]
     expect(items.filter((i) => i.kind === 'message' && i.role === 'flow')).toEqual([])
-    const ask = items.find((i) => i.kind === 'ask' && i.origin === 'retry')
+    const ask = asksOf(raw).find((a) => a.origin === 'retry')
     expect(ask?.prompt).toBe(
       "The connected daemon does not provide the 'example-flow' flow; available: claude, codex.",
     )
@@ -1278,9 +1147,8 @@ describe('flow dispatch gate', () => {
       (await post(`/api/${slug}/tasks/${id}/messages`, { message: 'go' })).status,
     ).toBe(200)
 
-    const raw = await waitForRaw(id, (r) => r.status === 'wedged')
-    const items = raw.items as Record<string, unknown>[]
-    const ask = items.find((i) => i.kind === 'ask' && i.origin === 'retry')
+    const raw = await waitForRaw(id, (r) => r.status === 'wedged', 5000)
+    const ask = asksOf(raw).find((a) => a.origin === 'retry')
     expect(ask?.prompt).toBe(
       "The connected daemon does not provide the 'claude' flow; available: (none).",
     )
