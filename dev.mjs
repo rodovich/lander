@@ -30,10 +30,9 @@ const dataRoot = path.resolve(process.env.LANDER_DATA_ROOT ?? 'data')
 // The api server and the daemon read the list from a file rather than an env
 // var so that it can change under them: each restarts when the file is
 // rewritten, and reads it as it boots (see projectDirs). It lives under the
-// data root rather than being the config itself because `tsx watch` ignores
-// every path with a dot-segment, ~/.lander included, and because only a valid,
-// changed list should restart anything. Replaced by rename so a booting reader
-// never sees half a list.
+// data root rather than being the config itself because only a valid, changed
+// list should restart anything. Replaced by rename so a booting reader never
+// sees half a list.
 const projectsFile = path.join(dataRoot, 'served-projects.txt')
 const writeProjects = () => {
   mkdirSync(dataRoot, { recursive: true })
@@ -173,15 +172,16 @@ process.env.LANDER_WS = `ws://localhost:${process.env.PORT ?? 6181}/daemon`
 concurrently(
   [
     { command: 'vite', name: 'web', prefixColor: 'blue', env: webEnv },
-    // `watch` reloads the API on server edits. This is safe because runs live in
-    // the daemon (a separate process that outlives the server): an in-flight run
-    // keeps going across a reload, the fresh server reattaches over the WS and
-    // resumes it from the persisted cursor (resume-from; see recoverQueues), and
-    // the server drains open requests before exiting (graceful shutdown in
-    // server/index.ts). So a restart — including when an agent edits
-    // server/index.ts while lander runs on its own repo — does not lose a run.
+    // api-watch.mjs reloads the API on server edits that import cleanly. This is
+    // safe because runs live in the daemon (a separate process that outlives the
+    // server): an in-flight run keeps going across a reload, the fresh server
+    // reattaches over the WS and resumes it from the persisted cursor
+    // (resume-from; see recoverQueues), and the server drains open requests
+    // before exiting (graceful shutdown in server/index.ts). So a restart —
+    // including when an agent edits server/index.ts while lander runs on its own
+    // repo — does not lose a run.
     {
-      command: `tsx watch --include '${projectsFile.replaceAll("'", `'\\''`)}' server/index.ts`,
+      command: 'node api-watch.mjs',
       name: 'api',
       prefixColor: 'green',
       env: apiEnv,
