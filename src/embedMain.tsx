@@ -3,9 +3,12 @@ import { createRoot } from 'react-dom/client'
 import { EmbedPreview, EmbedTask } from './embed'
 import { isFramed, tellWidget } from './embedFrame'
 import { ErrorBoundary } from './errorBoundary'
+import { markStarted } from './startupRecovery'
 import { taskRefFromQuery } from './taskRef'
 import { PREVIEW_PARAM } from '../widget/messages'
 import './styles.css'
+
+markStarted()
 
 const taskRef = taskRefFromQuery(window.location.search)
 const preview = new URLSearchParams(window.location.search).has(PREVIEW_PARAM)

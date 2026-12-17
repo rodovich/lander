@@ -2,7 +2,10 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { ErrorBoundary } from './errorBoundary'
+import { markStarted } from './startupRecovery'
 import './styles.css'
+
+markStarted()
 
 if (import.meta.env.DEV) {
   window.addEventListener('pageshow', (event) => {
