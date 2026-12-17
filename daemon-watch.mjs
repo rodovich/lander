@@ -21,7 +21,7 @@ const ENTRY = 'daemon/index.ts'
 // daemon/ is a daemon dependency by construction, so this can't miss one again.
 const DAEMON_DIR = 'daemon'
 // Server modules imported by daemon/index.ts (keep in sync with its ../server/*
-// imports). Editing these also restarts the api via `tsx watch server/index.ts`;
+// imports). Editing the server/ ones also restarts the api via api-watch.mjs;
 // here they additionally hand the daemon off, since it imports them too.
 const WATCHED_SERVER_FILES = [
   'server/stream.ts',

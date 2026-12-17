@@ -226,8 +226,8 @@ shape was `backfillTasks`; recover it from git history
 pattern from this description.
 
 **A migration runs on every hot reload, not just a deliberate restart.** The API
-runs under `tsx watch`, so saving the file that adds one restarts the process and
-executes it immediately, against real data, in the same edit that wrote it. Take
+hot-reloads on server edits, so saving the file that adds one restarts the
+process and executes it immediately, against real data, in the same edit that wrote it. Take
 whatever backup you want *before* the file is saved, not before some later
 launch — and treat `mutateTask` as non-negotiable for exactly this reason, since
 the reload can land mid-turn on a riding task.
@@ -252,10 +252,19 @@ the window: no assertion survives a closed lid or an explicit Sleep.
 ## Restart and hot reload
 
 Because turns run in the separate host daemon, restarting the API doesn't
-interrupt in-flight work — so the API runs under `tsx watch` and hot-reloads on
-server edits, including when an agent edits `server/index.ts` while lander targets
-its own repo. Two mechanisms keep a reload clean:
+interrupt in-flight work — so the API hot-reloads on server edits, including when
+an agent edits `server/index.ts` while lander targets its own repo. Three
+mechanisms keep a reload clean:
 
+- **Reload only code that loads.** `api-watch.mjs` runs the server under
+  `api-supervisor.mjs`. On an edit under `server/` or `shared/` it first imports
+  `server/index.ts` in a separate process with `VITEST=true`, which skips the
+  boot block, and stops the running server only if that import succeeds. An edit
+  that leaves a deleted module imported, or an export missing, leaves the old
+  server serving until a later edit fixes it. Code that imports but fails during
+  boot still takes the API down; the supervisor restarts a crashed server with
+  backoff. Edits to `api-watch.mjs` and `api-supervisor.mjs` themselves take
+  effect only when `npm run dev` restarts.
 - **Graceful shutdown.** On `SIGTERM`/`SIGINT` the server stops the scheduler and
   lets the HTTP server finish in-flight requests before exiting (a 3s timeout
   forces it if a connection won't close), so a reload never drops a write

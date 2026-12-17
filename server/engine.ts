@@ -1138,7 +1138,7 @@ async function wakeNotified(
 // scheduled-message delivery, deferred launches and every `lander ride` wakeup
 // for the whole instance until a restart. The guard is against a HANG; a
 // rejection needs no guard, since with no `unhandledRejection` handler the
-// process dies and `tsx watch` brings it back.
+// process dies and api-watch.mjs brings it back.
 let sweeping = false
 let sweepStartedAt = 0
 // Past this, a sweep is assumed wedged rather than slow and the guard is

@@ -76,7 +76,7 @@ class RunChannel {
 }
 
 // How long to hold an in-flight run open after its daemon drops before giving up
-// and crashing it. Covers a brief link blip, a `tsx watch` server reload, and a
+// and crashing it. Covers a brief link blip, an api-watch.mjs server reload, and a
 // daemon drain-handoff — in each case the holding daemon (re)connects and
 // re-announces the run well inside this window; past it we assume it's gone.
 const RECONNECT_GRACE_MS = 15_000

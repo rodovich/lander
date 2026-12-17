@@ -270,8 +270,8 @@ export function useTaskData(
     // carries no timestamp, so it reads in the present tense — and a failed poll
     // that stayed up until some unrelated action happened to clear it went on
     // claiming something was wrong long after the next cycle had proved
-    // otherwise. The common case is a one-cycle gap while `tsx watch` restarts
-    // the API server, which self-heals in about two seconds. A failure that
+    // otherwise. The common case is a one-cycle gap while api-watch.mjs
+    // restarts the API server, which self-heals in about a second. A failure that
     // isn't transient keeps being re-reported by every cycle that follows it, so
     // nothing here hides a server that is actually down.
     const poll = startPoll(

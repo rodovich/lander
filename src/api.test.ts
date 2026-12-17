@@ -171,7 +171,7 @@ describe('read timeouts', () => {
 })
 
 // A body that isn't the JSON the route promises. The dev proxy answers a request
-// it cannot reach the API server with — every `tsx watch` restart of it — with an
+// it cannot reach the API server with — every restart of the server — with an
 // empty 502, so this is the ordinary shape of a restart seen from the client, and
 // it must read as a sentence about the request rather than as JSON.parse's
 // "Unexpected end of JSON input".
