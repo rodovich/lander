@@ -467,7 +467,7 @@ export function FilePreviewModal({
         const text = preview.text !== null && !preview.truncated
           ? preview.text
           : await preview.blob.text()
-        await copyAttachmentText(text, preview.text !== null ? file.mime : undefined)
+        await copyAttachmentText(text, preview.text !== null ? file : undefined)
       }
       setCopied(true)
       copyTimer.current = setTimeout(() => setCopied(false), 1500)

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { copyAttachmentText, pastedTextAttachment } from './attachmentClipboard'
 
 describe('attachment text on the clipboard', () => {
-  it('round-trips the MIME type alongside plain text', async () => {
+  it('round-trips the name and MIME type alongside plain text', async () => {
     const data = new Map<string, string>()
     const document = new EventTarget()
     const execCommand = () => {
@@ -13,10 +13,11 @@ describe('attachment text on the clipboard', () => {
     vi.stubGlobal('document', Object.assign(document, { execCommand }))
     try {
       const text = '{"count":42}'
-      await copyAttachmentText(text, 'application/json')
+      await copyAttachmentText(text, { name: 'counts.json', mime: 'application/json' })
       const getData = (type: string) => data.get(type) ?? ''
       expect(getData('text/plain')).toBe(text)
       const file = pastedTextAttachment(text, { getData })
+      expect(file.name).toBe('counts.json')
       expect(file.type).toBe('application/json')
       expect(await file.text()).toBe(text)
     } finally {
@@ -32,9 +33,10 @@ describe('attachment text on the clipboard', () => {
   })
 
   it('keeps pasted text previewable when the source uses a generic binary type', () => {
-    const getData = () => 'application/octet-stream'
+    const getData = (type: string) =>
+      type.endsWith('-name') ? 'fix.diff' : 'application/octet-stream'
     const file = pastedTextAttachment('a diff', { getData })
-    expect(file.name).toBe('paste.txt')
+    expect(file.name).toBe('fix.diff')
     expect(file.type).toBe('text/plain')
   })
 })
