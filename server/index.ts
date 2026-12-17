@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { HTTPException } from 'hono/http-exception'
 import { serve } from '@hono/node-server'
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
@@ -285,9 +286,17 @@ export const app = new Hono<AppEnv>()
 
 app.onError((e, c) => {
   if (e instanceof AttachmentTooLargeError) return c.json({ error: e.message }, 413)
+  if (e instanceof HTTPException) return c.json({ error: e.message }, e.status)
   console.error(e)
   return c.json({ error: errorMessage(e) }, 500)
 })
+
+async function jsonBody<T>(c: Pick<Context, 'req'>): Promise<T> {
+  const body: unknown = await c.req.json().catch(() => undefined)
+  if (typeof body !== 'object' || body === null || Array.isArray(body))
+    throw new HTTPException(400, { message: 'the request body must be a JSON object' })
+  return body as T
+}
 
 // A route's path and handler, to spread into app.get/post/patch. Taking the path
 // here types the handler's params from it.
@@ -503,7 +512,7 @@ app.get('/api/watchers', async (c) => {
 app.post('/api/watchers/:name', async (c) => {
   if (c.get('principal').kind !== 'ui')
     return c.json({ error: 'not authorized to switch watchers' }, 403)
-  const { enabled } = await c.req.json<{ enabled?: unknown }>()
+  const { enabled } = await jsonBody<{ enabled?: unknown }>(c)
   if (typeof enabled !== 'boolean')
     return c.json({ error: 'enabled must be true or false' }, 400)
   const store = await setWatcherEnabled(WATCHERS_FILE, c.req.param('name'), enabled)
@@ -631,7 +640,7 @@ async function describeAwaited(
 }
 
 app.post(...projectRoute('/api/:project/tasks', async (c, project) => {
-  const body = await c.req.json<{
+  const body = await jsonBody<{
     title?: unknown
     message?: unknown
     date?: unknown
@@ -642,7 +651,7 @@ app.post(...projectRoute('/api/:project/tasks', async (c, project) => {
     flow?: unknown
     flowConfig?: unknown
     attachments?: unknown
-  }>()
+  }>(c)
   const title = typeof body.title === 'string' ? body.title.trim() : ''
   const message = typeof body.message === 'string' ? body.message : ''
 
@@ -841,10 +850,10 @@ app.patch(...taskRoute('/api/:project/tasks/:id', async (c, { project, id, file 
   const task = await readTask(project.dataDir, id)
   if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
 
-  const body = await c.req.json<{
+  const body = await jsonBody<{
     title?: unknown
     status?: unknown
-  }>()
+  }>(c)
 
   const principal = c.get('principal')
 
@@ -1019,13 +1028,13 @@ app.post(...taskRoute('/api/:project/tasks/:id/ride', async (c, { project, id, f
       403,
     )
 
-  const body = await c.req.json<{
+  const body = await jsonBody<{
     date?: unknown
     time?: unknown
     after?: unknown
     clear?: unknown
     watch?: unknown
-  }>()
+  }>(c)
 
   if (body.clear) {
     if (
@@ -1175,7 +1184,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/relaunch', async (c, { project, i
   )
     return c.json({ error: 'only the task itself may relaunch its session' }, 403)
 
-  const body = await c.req.json<{
+  const body = await jsonBody<{
     message?: unknown
     date?: unknown
     time?: unknown
@@ -1185,7 +1194,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/relaunch', async (c, { project, i
     repeatUntil?: unknown
     clear?: unknown
     flow?: unknown
-  }>()
+  }>(c)
 
   // Drop a pending scheduled relaunch armed earlier — the analog of `ride
   // --clear`. Removes only the relaunch-flagged scheduled messages (an ordinary
@@ -1291,7 +1300,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/cwd', async (c, { project, id, fi
   )
     return c.json({ error: 'only the task itself may record its cwd' }, 403)
 
-  const body = await c.req.json<{ cwd?: unknown }>()
+  const body = await jsonBody<{ cwd?: unknown }>(c)
   if (typeof body.cwd !== 'string' || !body.cwd)
     return c.json({ error: 'cwd is required' }, 400)
   const cwd = body.cwd
@@ -1515,7 +1524,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/retitle', async (c, { project, id
 const composed = createComposedStore()
 
 app.post(...taskRoute('/api/:project/tasks/:id/composed', async (c, { project, id }) => {
-  const body = await c.req.json<{ message?: unknown; managed?: unknown }>()
+  const body = await jsonBody<{ message?: unknown; managed?: unknown }>(c)
   const message = typeof body.message === 'string' ? body.message : ''
   if (!message.trim()) return c.json({ error: 'message is required' }, 400)
   const draft: ComposedMessage =
@@ -1534,14 +1543,14 @@ app.post(...taskRoute('/api/:project/tasks/:id/messages', async (c, { project, i
   const task = await readTask(project.dataDir, id)
   if (!task) return c.json({ error: await noSuchTask(project, id) }, 404)
 
-  const body = await c.req.json<{
+  const body = await jsonBody<{
     message?: unknown
     date?: unknown
     time?: unknown
     after?: unknown
     attachments?: unknown
     await?: unknown
-  }>()
+  }>(c)
   const rawMessage = typeof body.message === 'string' ? body.message : ''
   if (!rawMessage.trim()) return c.json({ error: 'message is required' }, 400)
   if (c.get('principal').kind === 'ui') touchApp(project.slug, id, 'activity')
@@ -1714,11 +1723,11 @@ app.post(...taskRoute('/api/:project/tasks/:id/asks', async (c, { project, id, f
   )
     return c.json({ error: 'only the task itself may raise its asks' }, 403)
 
-  const body = await c.req.json<{
+  const body = await jsonBody<{
     prompt?: unknown
     form?: unknown
     blocking?: unknown
-  }>()
+  }>(c)
   // Prompt is optional: an agent wedge omits it (its own message is the
   // question). Only the form is required.
   const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
@@ -1787,7 +1796,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/asks/:askId/answer', async (c, { 
   if (c.get('principal').kind !== 'ui')
     return c.json({ error: 'not authorized to answer' }, 403)
 
-  const body = await c.req.json<{ optionId?: unknown; text?: unknown }>()
+  const body = await jsonBody<{ optionId?: unknown; text?: unknown }>(c)
   const optionId = typeof body.optionId === 'string' ? body.optionId : undefined
   const text = typeof body.text === 'string' ? body.text : undefined
 
@@ -1866,7 +1875,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/allow', async (c, { project, id, 
   if (c.get('principal').kind !== 'ui')
     return c.json({ error: 'not authorized to grant tool permissions' }, 403)
 
-  const body = await c.req.json<{ rule?: unknown; scope?: unknown }>()
+  const body = await jsonBody<{ rule?: unknown; scope?: unknown }>(c)
   const rule = typeof body.rule === 'string' ? body.rule.trim() : ''
   const scope = body.scope === 'project' ? 'project' : 'task'
   if (!rule) return c.json({ error: 'rule is required' }, 400)
@@ -1909,7 +1918,7 @@ app.post(...taskRoute('/api/:project/tasks/:id/allow', async (c, { project, id, 
 
 // Harmless view-state, so any authenticated caller may update it.
 app.post(...taskRoute('/api/:project/tasks/:id/seen', async (c, { project, id }) => {
-  const body = await c.req.json<{ at?: unknown; all?: unknown }>()
+  const body = await jsonBody<{ at?: unknown; all?: unknown }>(c)
   const at = typeof body.at === 'string' ? body.at : ''
   const all = body.all === true
   if (!at && !all) return c.json({ error: 'at is required' }, 400)

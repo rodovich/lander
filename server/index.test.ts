@@ -256,6 +256,17 @@ describe('PATCH /api/:project/tasks/:id', () => {
     expect(await readdir(tasksDir)).toContain(`${id}.json`)
     expect(await readTaskField(id, 'title')).toBe('case-sensitive id')
   })
+
+  it.each(['{"title":', 'null', '[]'])('400s a body that is not a JSON object: %s', async (body) => {
+    const { id } = await createTask('malformed body')
+    const res = await app.request(`/api/${slug}/tasks/${id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', 'x-lander-ui-token': UI_TOKEN },
+      body,
+    })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'the request body must be a JSON object' })
+  })
 })
 
 describe('POST /api/:project/tasks/:id/seen and /unread', () => {
