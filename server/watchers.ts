@@ -2,11 +2,10 @@
 // announced, and which of them the user has switched on.
 //
 // A watcher reads outside systems as the user, so none runs until the user
-// switches it on in the Hooks panel. The switches are the user's, not a
-// project's: a watcher runs with the same credentials in every project. Unlike
-// hook approvals they are by name rather than content, because a bundled watcher
-// is lander's own code and what the user is consenting to is what it does with
-// their credentials.
+// switches it on in the Watchers panel. The switches are the user's, not a
+// project's: a watcher runs with the same credentials in every project. They are
+// by name rather than content, because a bundled watcher is lander's own code
+// and what the user is consenting to is what it does with their credentials.
 
 import { readFile } from 'node:fs/promises'
 import { mutateJson } from './store'
@@ -76,7 +75,7 @@ export async function watcherRefusal(
   if (!enabled.includes(name))
     return {
       reason: 'off',
-      message: `the ${name} watcher is not enabled; the user can enable it in lander's Hooks panel`,
+      message: `the ${name} watcher is not enabled; the user can enable it in lander's Watchers panel`,
     }
   return null
 }

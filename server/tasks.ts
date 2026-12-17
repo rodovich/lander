@@ -141,139 +141,18 @@ export type Ride = {
   }
 }
 
-// ── The task-hook trigger funnel ────────────────────────────────────────────
-//
-// A fire is recorded when a task crosses into or out of a notable status, or
-// when a ride closes. Recording is all that happens here: it is synchronous,
-// inside the task-file mutation lock, and does no resolution — which hooks a
-// tree declares is a git question the daemon answers, later, off the sweep.
-//
-// The entry is durable and cleared on a completion report, not on dispatch, so
-// an interrupted dispatch is retried.
-
-export type PendingHook = {
-  // `fire-<seq>-<epoch36>`. The counter is persisted so an id never recurs.
-  id: string
-  // landed | unlanded | wedged | unwedged | ride-ended.
-  trigger: string
-  // The principal that caused it: human | agent | task | system. An open set of
-  // directory names, not a closed union — adding a principal must not mean
-  // editing a mirrored type.
-  by: string
-  at: string
-  // `ride-ended` only: the ride that closed, and how. A gate reads the segment
-  // that ride belongs to, and a closed ride is not otherwise identifiable from
-  // the fire.
-  rideId?: string
-  outcome?: string
-  // Hook paths that have finished for this fire. The unit of work is (fire,
-  // hook), not the entry: with two hooks declared for one trigger and one held,
-  // a per-entry re-dispatch would re-run the finished body too.
-  done?: string[]
-}
-
-// How many undispatched fires a task may hold. A ceiling rather than a
-// guarantee: the funnel lands before the dispatcher, and a daemon outage holds
-// entries rather than dropping them, so without this a task could accumulate one
-// per ride end indefinitely. Oldest first, and the drop is reported — silence
-// would lose exactly the longest-unsupervised ones.
-export const MAX_PENDING_HOOKS = 20
-
-type HookFireTask = {
-  pendingHooks?: PendingHook[]
-  hookFireSeq?: number
-  items?: Item[]
-}
-
-export function recordHookFire(
-  task: HookFireTask,
-  fire: Omit<PendingHook, 'id'>,
-): { entry: PendingHook; dropped: PendingHook[] } {
-  const seq = (task.hookFireSeq = (task.hookFireSeq ?? 0) + 1)
-  const entry: PendingHook = {
-    id: `fire-${seq}-${Math.floor(Date.parse(fire.at) || 0).toString(36)}`,
-    ...fire,
-  }
-  const pending = (task.pendingHooks ??= [])
-  pending.push(entry)
-  const dropped =
-    pending.length > MAX_PENDING_HOOKS
-      ? pending.splice(0, pending.length - MAX_PENDING_HOOKS)
-      : []
-  for (const lost of dropped)
-    pushHookItem(
-      task,
-      {
-        hook: lost.trigger,
-        path: '',
-        trigger: lost.trigger,
-        by: lost.by,
-        fireId: lost.id,
-        ...(lost.rideId ? { ride: lost.rideId } : {}),
-        outcome: 'dispatch-failed',
-        error:
-          `dropped without running: more than ${MAX_PENDING_HOOKS} fires were ` +
-          `waiting to be dispatched`,
-      },
-      fire.at,
-    )
-  return { entry, dropped }
-}
-
-// Record that a ride ended, for the `ride-ended` trigger.
-//
-// Called where a ride actually TRANSITIONS TO CLOSED with an outcome — a rule,
-// not a list of functions, and deliberately not from `closeRide` itself.
-// `closeRide` is also called by `recoverQueues`, which runs on every server boot
-// and therefore on every `server/**` edit under `tsx watch`; sourcing there
-// would fire a burst of hooks every time someone develops lander in the instance
-// doing the developing. It is called by driveTask's finally too. Both close
-// rides as `interrupted`, which is filtered below anyway — but the rule is what
-// keeps a future third caller from being wrong by accident.
-//
-// `interrupted` is not recorded at all. An interrupt is a deliberate stop by a
-// human or a sibling, which has already recorded its own status crossing with
-// the right principal. This does NOT swallow the
-// mechanical-failure case the trigger exists for: an idle-timeout kill settles
-// `{ interrupted: false, exitCode: 1 }`, so it arrives here as `error`.
-export function recordRideEnded(
-  task: HookFireTask,
-  ride: Ride | undefined,
-  outcome: Ride['outcome'],
-  at: string,
-): { entry: PendingHook; dropped: PendingHook[] } | null {
-  // Nothing transitioned: a late `done` for a ride some other path already
-  // closed must not emit a fire naming a ride that ended for another reason at
-  // another time.
-  if (!ride) return null
-  if (outcome !== 'done' && outcome !== 'error') return null
-  return recordHookFire(task, {
-    trigger: 'ride-ended',
-    // A clean end is the agent finishing its own turn; an error is the
-    // platform's doing. Neither is ever `human` or `task`, so hooks under
-    // `ride-ended/human/` and `…/task/` are structurally dead directories.
-    by: outcome === 'done' ? 'agent' : 'system',
-    at,
-    rideId: ride.id,
-    outcome,
-  })
-}
-
 // Whether a task is done with the checkout the daemon manages for it: landed or
 // archived, or managed by a task that is (directly or further up), with no run
-// or open ride, and no hook fires left to dispatch, since a hook reads the
-// task's checkout. The caller also rules out a live drainer, which only it can
-// see.
+// or open ride. The caller also rules out a live drainer, which only it can see.
 export function checkoutReleasable(
   task: {
     status: string
     runId?: string
     rides?: Ride[]
-    pendingHooks?: PendingHook[]
   },
   { archived, managerEnded = false }: { archived: boolean; managerEnded?: boolean },
 ): boolean {
-  if (task.runId || openRide(task) || task.pendingHooks?.length) return false
+  if (task.runId || openRide(task)) return false
   return archived || managerEnded || task.status === 'landed'
 }
 
@@ -680,27 +559,6 @@ export function pushTaskActionItem(
   return item
 }
 
-// Append a hook run's report (out of any ride, like a user message or an event).
-//
-// Deliberately does NOT bump `updatedAt`: the sidebar sorts on it, so a report
-// would resurface a paced task to the top of the list for a finding that, in a
-// report-only hook, nobody is being asked to act on — at the gate's own measured
-// rate, on roughly a fifth of all ride ends.
-export function pushHookItem(
-  task: { items?: Item[] },
-  hook: Omit<HookItem, 'id' | 'at' | 'kind'>,
-  at: string,
-): HookItem {
-  const item: HookItem = {
-    id: nextItemId(task, at),
-    at,
-    kind: 'hook',
-    ...hook,
-  }
-  ;(task.items ??= []).push(item)
-  return item
-}
-
 function isMainFlowItem(it: Item, rideId?: string): it is MessageItem {
   return (
     it.kind === 'message' &&
@@ -767,22 +625,15 @@ export function eventItems(task: { items?: Item[] }): EventItem[] {
 }
 
 // Open and close an error ride for a turn that failed before it could start one.
-// runTurn's undispatched turns (no daemon serving the project, a flow the primary
-// has not announced) pass no `text`: no agent ran to say anything, so their
-// retry ask is the record and the ride shows nothing. Only runTurn's
-// unreadable-task-file path passes `text`, its read error.
-//
-// This is a third place a ride transitions to closed with an outcome, alongside
-// applyDone and the platform-kill branch, so it records the ride-ended fire too.
-// Those undispatched turns are exactly the "wedged for mechanical reasons" case
-// supervision exists for, so omitting them would leave the trigger blind to its
-// own motivating example.
+// runTurn's other failures (no daemon serving the project, a flow the primary
+// has not announced, a manager that has ended) pass no `text`: no agent ran to
+// say anything, so the wedge they record is the explanation and the ride shows
+// nothing. Only runTurn's unreadable-task-file path passes `text`, its read
+// error.
 export function recordUndispatchedRide(
   task: {
     items?: Item[]
     rides?: Ride[]
-    pendingHooks?: PendingHook[]
-    hookFireSeq?: number
   },
   at: string,
   text?: string,
@@ -793,7 +644,6 @@ export function recordUndispatchedRide(
   startRide(task, id, at)
   const ride = openRide(task) as Ride
   if (text) pushFlowItem(task, ride.id, text, at)
-  recordRideEnded(task, ride, 'error', at)
   closeRide(task, 'error', at)
 }
 
@@ -932,7 +782,6 @@ export function publicTask<T extends object>(
   | 'retry'
   | 'flowState'
   | 'flowStateRev'
-  | 'hookFireSeq'
   | 'watchState'
   | 'childrenSeen'
 > & { flow: string } {
@@ -946,12 +795,11 @@ export function publicTask<T extends object>(
     // rides back to the flow on start-run, never over HTTP. Absent today.
     flowState: _fs,
     flowStateRev: _fsr,
-    // The fire-id counter, with no reader outside this process. `pendingHooks`
-    // DOES ride out — "was a fire ever recorded" is the first question anyone
-    // debugging a hook asks.
+    // Tasks saved while lander ran committed hooks still carry their fire
+    // queue, its id counter, the action record, and the timestamp its bound
+    // reset from. No code reads any of them.
+    pendingHooks: _ph,
     hookFireSeq: _hfs,
-    // Tasks saved while hooks could act on them still carry the action record
-    // and the timestamp its bound reset from. No code reads either.
     hookActionsResetAt: _hra,
     hookActions: _ha,
     // Each watcher's private state, which means nothing to a reader.
@@ -971,6 +819,7 @@ export function publicTask<T extends object>(
     retry?: unknown
     flowState?: unknown
     flowStateRev?: unknown
+    pendingHooks?: unknown
     hookFireSeq?: unknown
     hookActionsResetAt?: unknown
     hookActions?: unknown
@@ -1018,7 +867,6 @@ export function publicTask<T extends object>(
   | 'retry'
   | 'flowState'
   | 'flowStateRev'
-  | 'hookFireSeq'
   | 'watchState'
   | 'childrenSeen'
   > & { flow: string }
@@ -1046,17 +894,11 @@ export function taskSummary<T extends object>(task: T) {
   const {
     items: _items,
     rides: _rides,
-    // `pendingHooks` goes too. It is capped and small, but this projection feeds
-    // the link-resolution poll, whose whole purpose is to be id/slug/title/status
-    // and nothing else — it was made to shrink that payload, and quietly
-    // re-growing it is the one thing it must not do.
-    pendingHooks: _pending,
     scheduledMessages: scheduled,
     ...rest
   } = full as typeof full & {
     items?: Item[]
     rides?: Ride[]
-    pendingHooks?: PendingHook[]
     scheduledMessages?: ScheduledMessage[]
   }
   return {
@@ -1173,8 +1015,6 @@ export function recordStatusTransition(
     waitingFor?: string[]
     watch?: Watch
     watchState?: Record<string, unknown>
-    pendingHooks?: PendingHook[]
-    hookFireSeq?: number
   },
   next: string,
   at: string,
@@ -1191,7 +1031,6 @@ export function recordStatusTransition(
       { eventKind: 'wedged', title: task.title, ...(reason ? { reason } : {}) },
       at,
     )
-    recordHookFire(task, { trigger: 'wedged', by, at })
     return
   }
   if (next === 'landed') {
@@ -1213,11 +1052,9 @@ export function recordStatusTransition(
     delete task.waitingFor
     delete task.watch
     delete task.watchState
-    recordHookFire(task, { trigger: 'landed', by, at })
   } else if (prev === 'wedged' || prev === 'landed') {
     const eventKind = prev === 'wedged' ? 'unwedged' : 'unlanded'
     pushEventItem(task, { eventKind, title: task.title }, at)
-    recordHookFire(task, { trigger: eventKind, by, at })
     // A revived task's own last act was `lander wedge`/`lander land`, and its
     // resumed session remembers that and nothing else — so left alone it reports
     // itself as still wedged/landed on the next turn. Stamp the crossing here,
@@ -1379,8 +1216,6 @@ export function applyRelaunch(
     queued?: string[]
     scheduledMessages?: ScheduledMessage[]
     retry?: unknown
-    pendingHooks?: PendingHook[]
-    hookFireSeq?: number
   },
   message: string,
   at: string,
@@ -1696,8 +1531,6 @@ export function applyRetryRecovery(
     queued?: string[]
     scheduledFor?: string
     retry?: { committed: boolean; prompts: string[]; resetsAt?: string }
-    pendingHooks?: PendingHook[]
-    hookFireSeq?: number
   },
   opts: { defer: boolean; resetsAt?: string; now: string; by: string },
 ): void {

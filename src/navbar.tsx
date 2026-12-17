@@ -27,13 +27,13 @@ export function pageTitle(
 }
 
 // The panels the navbar's buttons open in the detail pane, in place of a task.
-export type Panel = 'stats' | 'hooks'
+export type Panel = 'stats' | 'watchers'
 
-const PANEL_LABELS: Record<Panel, string> = { stats: 'Stats', hooks: 'Hooks' }
+const PANEL_LABELS: Record<Panel, string> = { stats: 'Stats', watchers: 'Watchers' }
 
 // The bar across the top of the page: the brand, the project switcher, the
-// app-wide error if there is one, the flows' usage, and the project's stats and
-// hooks.
+// app-wide error if there is one, the flows' usage, the project's stats, and the
+// watcher settings.
 export const Navbar = memo(function Navbar({
   projects,
   project,
@@ -76,7 +76,7 @@ export const Navbar = memo(function Navbar({
       <div className="navbar-actions">
         <UsageButton telemetry={telemetry} />
         {project &&
-          (['stats', 'hooks'] as const).map((name) => (
+          (['stats', 'watchers'] as const).map((name) => (
             <button
               key={name}
               type="button"

@@ -149,7 +149,7 @@ macOS task, ask the user to run it in their terminal.
 
 Some claims about the running stack cannot be settled by reading code or running
 the suite: what the API returns for a task mid-ride, what the daemon actually
-wrote to a task record, how a hook behaves under a real turn. A probe is a small
+wrote to a task record, how a watcher behaves under a real turn. A probe is a small
 standalone script that goes and looks. It turns a step that would otherwise be
 inferred into one that is observed, and probing the live system end-to-end is
 usually stronger evidence than the log line a plan asked someone to watch for.

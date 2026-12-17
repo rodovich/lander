@@ -71,7 +71,7 @@ describe('Navbar', () => {
 
   it('presses only the open panel’s button', () => {
     expect(render('beta')).not.toContain('aria-pressed="true"')
-    expect(render('beta', 'hooks')).toMatch(/aria-pressed="true"[^>]*>Hooks</)
+    expect(render('beta', 'watchers')).toMatch(/aria-pressed="true"[^>]*>Watchers</)
     expect(render('beta', 'stats')).toMatch(/aria-pressed="true"[^>]*>Stats</)
     expect(render('beta', 'stats').match(/aria-pressed="true"/g)).toHaveLength(1)
   })

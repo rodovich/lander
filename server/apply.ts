@@ -29,12 +29,10 @@ import {
   lastFlowItem,
   nextItemId,
   recordStatusTransition,
-  recordRideEnded,
   lastTurnPrompts,
   asList,
   type Item,
   type NotifyArming,
-  type PendingHook,
   type PendingNotifies,
   type ToolItem,
   type Ride,
@@ -58,8 +56,6 @@ export type ApplyTask = {
   runCursor?: number
   sealedRunId?: string
   retry?: { committed: boolean; prompts: string[]; resetsAt?: string }
-  pendingHooks?: PendingHook[]
-  hookFireSeq?: number
   notify?: NotifyArming
   pendingNotify?: PendingNotifies
 }
@@ -417,21 +413,16 @@ export function applyDone(
       ...(stderr ? { stderr: stderr.slice(-2000) } : {}),
     }
   }
-  // Record the `ride-ended` fire from the ride captured BEFORE the close, so a
-  // late done for a ride some other path already closed emits nothing rather
-  // than naming a ride that ended for another reason at another time.
-  recordRideEnded(task, ride, outcome, at)
-  // Arm the one-shot `--await` delivery on the same signal the `ride-ended`
-  // trigger uses, and for the same reason: a clean end is the agent finishing
-  // its own turn, while `interrupted` is a human or a sibling stopping it and
+  // Arm the one-shot `--await` delivery only on a clean end, which is the agent
+  // finishing its own turn. `interrupted` is a human or a sibling stopping it and
   // `error` is the platform's doing. Notifying on either of those would report
   // "your child replied" for a turn that produced no reply — the corpus case
   // being a batch whose first ride ended `interrupted` on a command timeout,
   // 12 minutes before it actually finished.
   //
-  // Recorded here and delivered off the sweep, following the pendingHooks rule
-  // (tasks.ts): recording is synchronous inside the task's mutation lock, while
-  // delivery needs another task's file and must not run under this one's lock.
+  // Recorded here and delivered off the sweep: recording is synchronous inside
+  // the task's mutation lock, while delivery needs another task's file and must
+  // not run under this one's lock.
   // Consumed on arming, never on delivery, so a delivery that fails cannot
   // re-arm the notification and wake a waiter twice. An earlier turn's may
   // still be waiting, since the sweep holds delivery until the whole drain ends.

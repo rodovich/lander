@@ -44,7 +44,6 @@ import {
 } from './watchers'
 import type {
   CheckoutReport,
-  HookSelector,
   RevivedMarker,
   StartRunMessage,
   TelemetryItem,
@@ -102,7 +101,6 @@ import {
   promptItems,
   eventItems,
   recordUndispatchedRide,
-  recordRideEnded,
   lastFlowItem,
   rideAttachments,
   scheduledRideOf,
@@ -121,7 +119,6 @@ import {
   type RepeatSpec,
   type Ride,
   type Item,
-  type PendingHook,
   type TaskActionInput,
 } from './tasks'
 import { actionText, recordTaskAction } from './task-actions'
@@ -157,20 +154,6 @@ import {
   type AskForm,
 } from './asks'
 import { flowCaps, flowRegistry, isAnnouncedFlow } from './flows'
-import {
-  approveHookPairs,
-  effectiveApprovals,
-  isSafeTrustRoot,
-  pairKey,
-  readHooksStore,
-  resolveProjectHooks,
-  revokeHookPairs,
-  selectorsFor,
-  setTrustRoot,
-  taskCheckout,
-} from './hooks'
-import { readHookCredential } from './hook-runs'
-import { dispatchPendingHooks, hookDispatchInFlightFor } from './hook-dispatch'
 import { TITLE_MAX_CHARS, generateTitle } from './title'
 import { createSlowLog, fileWriter } from './slow-log'
 import { readStats } from './stats'
@@ -377,8 +360,7 @@ type Task = {
   // resumes the waiter on unfinished work for good.
   notify?: NotifyArming
   // Fired notifications waiting for the sweep to deliver them. Recorded under
-  // the notifying task's mutation lock and delivered outside it, exactly as
-  // `pendingHooks` is.
+  // the notifying task's mutation lock and delivered outside it.
   pendingNotify?: PendingNotifies
   // Transient flag set when a task is read from the project's archive dir, so
   // the UI can mark archived rows and offer "Restore" instead of "Archive". Not
@@ -429,16 +411,6 @@ type Task = {
   // again. Absent for providers without a context builder (Codex) and on tasks
   // saved before this field existed.
   turnContext?: string
-  // ── Task hooks ────────────────────────────────────────────────────────────
-  // Fires the trigger funnel recorded and the dispatcher has not finished — one
-  // per status crossing and per ride end, capped at MAX_PENDING_HOOKS. Cleared
-  // only when every hook declared for a fire has reported, so an interrupted
-  // dispatch is retried. Absent on a task that has never crossed anything,
-  // which is every task before this existed.
-  pendingHooks?: PendingHook[]
-  // The counter behind the fire id. Persisted so it cannot restart and mint an
-  // id that collides with an earlier one.
-  hookFireSeq?: number
   // The working directory the previous turn ended in, recorded by the Stop hook
   // (`lander record-cwd`). runTurn passes it to the daemon as a hint: a flow may
   // resume there (Codex does), and Claude's manual-cd note compares against it.
@@ -889,13 +861,6 @@ async function reduceRunWs(
           // The run was abandoned (the daemon stayed gone past the grace) — close
           // its open ride as an error (a platform kill, not a user interrupt),
           // paired with clearRunPointers below.
-          //
-          // The fire is recorded from the ride captured above, and only if there
-          // was one: `closeRide` no-ops without an open ride, so an unguarded
-          // record here would emit a fire naming a ride that some other path
-          // closed for another reason at another time — which a supervision body
-          // would then try to cut a segment from.
-          recordRideEnded(t, ride, 'error', at)
           closeRide(t, 'error', at)
           clearRunPointers(t)
         }).catch(() => {})
@@ -1115,20 +1080,19 @@ async function driveClaimedTask(project: Project, id: string): Promise<void> {
 }
 
 // Tell the daemon a task is done with its checkout, once nothing can still
-// need it: landed (or archived), no drainer, no run or open ride — archive's
+// need it: landed, archived, or managed by a task that has ended (see
+// checkoutReleasable); no drainer; no run or open ride — archive's
 // own test for a live run, which also holds across a server restart before
-// recovery reclaims the task — and no hook fires still to dispatch, so a hook
-// reads the worktree rather than the root it falls back to once the worktree
-// is gone.
+// recovery reclaims the task.
 //
 // Called wherever one of those conditions can come true: a status write that
-// lands, an archive, a drainer exiting, a hook dispatch finishing. Sent for
-// every project — the daemon owns whether there is a worktree to remove.
+// lands, an archive, a drainer exiting. Sent for every project — the daemon
+// owns whether there is a worktree to remove.
 export async function releaseCheckoutIfAtRest(slug: string, id: string): Promise<void> {
   const project = PROJECT_BY_SLUG.get(slug)
   if (!project) return
   try {
-    if (running.has(taskKey(slug, id)) || hookDispatchInFlightFor(project, id)) return
+    if (running.has(taskKey(slug, id))) return
     const live = await readTask(project.dataDir, id)
     const task = live ?? (await readTask(project.archiveDir, id))
     if (!task) return
@@ -1138,13 +1102,13 @@ export async function releaseCheckoutIfAtRest(slug: string, id: string): Promise
     if (!checkoutReleasable(task, { archived: !live, managerEnded })) return
     const sharing = (await readTasks(project.dataDir)).filter((t) => t.worktreeOf === id)
     // After the last await, so a turn that started meanwhile still holds it.
-    // A sharing task's hooks read this checkout too. Its queued messages don't
-    // hold it: runTurn won't run them while a task managing it has ended.
-    const holds = (t: Task) =>
-      hasLiveRun(slug, t.id, t) ||
-      !!t.pendingHooks?.length ||
-      hookDispatchInFlightFor(project, t.id)
-    if (running.has(taskKey(slug, id)) || sharing.some(holds)) return
+    // A sharing task's queued messages don't hold it: runTurn won't run them
+    // while a task managing it has ended.
+    if (
+      running.has(taskKey(slug, id)) ||
+      sharing.some((t) => hasLiveRun(slug, t.id, t))
+    )
+      return
     sendToDaemon({ type: 'release-checkout', project: slug, taskId: id })
   } catch (e) {
     console.warn(
@@ -1656,17 +1620,6 @@ let sweepStartedAt = 0
 // delayed itself.
 const SWEEP_STUCK_MS = 5 * 60_000
 
-// How many tasks per project may have their fires dispatched in one sweep. A
-// rate limit, paired with the instance-wide ceiling on concurrent hook hosts in
-// hook-runs.ts — this one keeps a backlog from being fired off all at once, that
-// one keeps the daemon from holding forty Node processes at a time.
-//
-// Per project rather than global: the sweep walks PROJECTS in order and readdir
-// in order, so a single global budget would be consumed by the same early tasks
-// in the same early project every pass, and later projects would never dispatch
-// at all — silently, since a hold records nothing.
-const MAX_HOOK_DISPATCHES_PER_SWEEP = 4
-
 // Exported for the same reason recoverQueues is: driving one pass over a seeded
 // data dir is the only way a test can observe what a fired wakeup does.
 export async function launchScheduled(): Promise<void> {
@@ -1687,14 +1640,8 @@ export async function launchScheduled(): Promise<void> {
   }
 }
 
-// The base URL a hook host calls back on.
-function hookApi(): string {
-  return process.env.LANDER_PUBLIC_API?.trim() || `http://localhost:${port}`
-}
-
 async function sweepOnce(): Promise<void> {
   const now = Date.now()
-  const api = hookApi()
   for (const project of PROJECTS) {
     let names: string[]
     try {
@@ -1702,7 +1649,6 @@ async function sweepOnce(): Promise<void> {
     } catch {
       continue
     }
-    let dispatched = 0
     const edges = new Map<string, string[]>()
     const awaitingAnswer = new Set<string>()
     for (const name of names) {
@@ -1725,33 +1671,6 @@ async function sweepOnce(): Promise<void> {
         await deliverScheduledMessages(project, id, now)
       if (hasLiveRun(project.slug, id, task))
         touchApp(project.slug, task.worktreeOf ?? id, 'ride')
-      // Dispatch this task's recorded fires. ABOVE the `running` guard below,
-      // for the same reason scheduled-message delivery is: `running` holds every
-      // task with a live driveTask, including one working through a chain of
-      // queued turns, which is the common shape here. Below it, a busy task's
-      // fires would sit until its whole chain ended — and the symptom would be
-      // "hooks run late".
-      //
-      // Not awaited: a body may run for minutes, and the sweep also delivers
-      // every project's scheduled messages. dispatchPendingHooks has its own
-      // per-task guard and never rejects.
-      // A task whose previous dispatch is still in flight consumes no budget:
-      // otherwise four long-running bodies would spend the whole per-project
-      // allowance on every sweep they span — a dozen or more — while every
-      // other task in the project waited, silently, since a hold records
-      // nothing.
-      if (
-        task.pendingHooks?.length &&
-        !hookDispatchInFlightFor(project, id) &&
-        dispatched < MAX_HOOK_DISPATCHES_PER_SWEEP
-      ) {
-        dispatched++
-        // A landed task's checkout waits for its fires (releaseCheckoutIfAtRest),
-        // so each dispatch that finishes is a chance it can now go.
-        void dispatchPendingHooks(project, id, { api }).then(() =>
-          releaseCheckoutIfAtRest(project.slug, id),
-        )
-      }
       // Then launch a deferred task whose trigger has fired.
       if (running.has(taskKey(project.slug, id))) continue
       // BELOW the `running` guard, unlike the two above it, and that placement
@@ -2026,13 +1945,7 @@ app.use('/api/*', async (c, next) => {
 
   const principal = await resolvePrincipal(c.req)
   c.set('principal', principal)
-  // A hook host's approval re-check validates its per-fire credential in the
-  // route handler.
-  const hookCallback =
-    c.req.header('x-lander-hook-token') !== undefined &&
-    c.req.method === 'POST' &&
-    /^\/api\/[^/]+\/hooks\/materialize$/.test(c.req.path)
-  if (principal.kind === 'anon' && !hookCallback)
+  if (principal.kind === 'anon')
     return c.json({ error: 'authentication required' }, 401)
   await next()
 })
@@ -2204,123 +2117,6 @@ app.get('/api/:project/flows', (c) => {
   return c.json({ flows: flowRegistry(project.slug) })
 })
 
-// A trigger or principal, as the directory level naming it. An open set — adding
-// a principal must not mean editing a union here — so this validates the shape of
-// a directory name rather than enumerating the values.
-const HOOK_SEGMENT = /^[\w][\w.-]{0,63}$/
-
-// What this project's tree declares under `.lander/hooks/`, and what each
-// declared version's approval state is. The daemon answers the git half (the
-// server has no repository access); the store answers the approval half.
-//
-// `?trigger=` and `?by=` narrow it to what one transition would select — `by`
-// implying `any` alongside it, as dispatch does. `?task=` resolves against that
-// task's own checkout, which is the tree whose hooks would actually run for it;
-// without it the project root answers.
-//
-// Identified callers only. It exposes no file content — paths, blobs and states —
-// but it does describe the project's tree, and an anon caller has no business
-// with it.
-app.get('/api/:project/hooks', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  const principal = await resolvePrincipal(c.req)
-  if (principal.kind === 'anon') return c.json({ error: 'not authorized' }, 403)
-
-  const trigger = c.req.query('trigger')
-  const by = c.req.query('by')
-  for (const [name, value] of [
-    ['trigger', trigger],
-    ['by', by],
-  ] as const)
-    if (value !== undefined && !HOOK_SEGMENT.test(value))
-      return c.json({ error: `invalid ${name}` }, 400)
-  const select: HookSelector[] | undefined =
-    trigger && by
-      ? selectorsFor(trigger, by)
-      : trigger
-        ? [{ trigger }]
-        : by
-          ? [{ by }]
-          : undefined
-
-  let checkout: Awaited<ReturnType<typeof taskCheckout>> | {} = {}
-  const taskId = c.req.query('task')
-  if (taskId) {
-    if (!TASK_ID.test(taskId)) return c.json({ error: 'invalid task id' }, 400)
-    checkout = await taskCheckout(project, taskId)
-    if (!checkout) return c.json({ error: await noSuchTask(project, taskId) }, 404)
-  }
-
-  const result = await resolveProjectHooks({
-    project,
-    ...(select ? { select } : {}),
-    ...checkout,
-  })
-  if (!result.ok)
-    return c.json(
-      { error: result.error },
-      result.status as ContentfulStatusCode,
-    )
-  return c.json(result.hooks)
-})
-
-// A hook module's path, as the tree carries it. Validated on the way into the
-// store because the store is keyed by it — never used to open a file here, since
-// the server reads no repository.
-//
-// It must accept exactly what the daemon's parseHookPath enumerates, or a hook
-// this endpoint has just listed as pending would fail to approve with no way
-// forward. Written as the same segment walk rather than as a regex mirroring it:
-// the two live on opposite sides of the WebSocket and cannot share code, so the
-// closer they read the likelier they stay in step. (A regex here had a real bug —
-// `(?!\.\.?$)` anchors at the end of the STRING, so it rejected a trailing `..`
-// and admitted `.lander/hooks/../../evil.js`.)
-function isHookPath(p: string): boolean {
-  if (p.includes('\n')) return false
-  const parts = p.split('/')
-  if (parts.length !== 5) return false
-  const [dot, hooks, trigger, by, file] = parts
-  if (dot !== '.lander' || hooks !== 'hooks' || !file.endsWith('.js')) return false
-  const name = file.slice(0, -'.js'.length)
-  return [trigger, by, name].every((s) => s !== '' && s !== '.' && s !== '..')
-}
-// A whole object name. Git's short forms are unambiguous to git and useless
-// here: the store is a set of exact strings, so a prefix is an entry that can
-// never match the pair it was meant to approve.
-const BLOB_ID = /^([0-9a-f]{40}|[0-9a-f]{64})$/
-
-// Read the (path, blob) pair a content-approval request names.
-async function hookPairFromBody(req: {
-  json<T>(): Promise<T>
-}): Promise<{ pair?: { path: string; blob: string }; error?: string }> {
-  const body = await req.json<{ path?: unknown; blob?: unknown }>()
-  const p = typeof body.path === 'string' ? body.path : ''
-  const blob = typeof body.blob === 'string' ? body.blob : ''
-  if (!isHookPath(p)) return { error: 'invalid hook path' }
-  if (!BLOB_ID.test(blob)) return { error: 'invalid blob id' }
-  return { pair: { path: p, blob } }
-}
-
-// Approve one version of one hook. The pair, not the blob: with the trigger in
-// the path, the same content at a different path fires at a different time.
-//
-// Human-only, like granting a tool rule and for a stronger reason — an approved
-// hook runs unattended, with daemon privileges, so this is approving an entry
-// point rather than a behavior. A task must not be able to approve its own.
-app.post('/api/:project/hooks/approve', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  if (c.get('principal').kind !== 'ui')
-    return c.json({ error: 'not authorized to approve hooks' }, 403)
-  const { pair, error } = await hookPairFromBody(c.req)
-  if (!pair) return c.json({ error }, 400)
-  await approveHookPairs(project.hooksFile, [pair], 'content', {
-    at: new Date().toISOString(),
-  })
-  return c.json({ ok: true })
-})
-
 app.get('/api/watchers', async (c) => {
   const { enabled } = await readWatchersStore(WATCHERS_FILE)
   return c.json({
@@ -2331,8 +2127,8 @@ app.get('/api/watchers', async (c) => {
   })
 })
 
-// Human-only, like approving a hook: a watcher reads outside systems with the
-// user's credentials, so a task must not be able to switch one on for itself.
+// Human-only: a watcher reads outside systems with the user's credentials, so
+// a task must not be able to switch one on for itself.
 app.post('/api/watchers/:name', async (c) => {
   if (c.get('principal').kind !== 'ui')
     return c.json({ error: 'not authorized to switch watchers' }, 403)
@@ -2341,85 +2137,6 @@ app.post('/api/watchers/:name', async (c) => {
     return c.json({ error: 'enabled must be true or false' }, 400)
   const store = await setWatcherEnabled(WATCHERS_FILE, c.req.param('name'), enabled)
   return c.json({ enabled: store.enabled })
-})
-
-// The last gate before a hook body is imported: the host asks whether the pair
-// it was dispatched with is approved *now*, and refuses to materialize if not.
-//
-// Approval gates materialization, not only dispatch. A dispatch and its run are
-// separated by a process spawn and a `git cat-file`, and a human revoking an
-// approval in that window must be obeyed — otherwise "revoke" means "stop the
-// next one", which is not what the button says.
-//
-// Answered by the server rather than the daemon because the approval store is
-// the server's and the daemon holds no approval knowledge — the split increment
-// A established. Three distinct answers, and the distinction between the first
-// two matters: `credential-unknown` means this server restarted and no longer
-// holds the token (it happens on every `server/**` edit, and must neither finish
-// the fire nor read as a revocation), while `not-approved` is the real T7
-// case.
-app.post('/api/:project/hooks/materialize', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  const cred = readHookCredential(c.req.header('x-lander-hook-token'))
-  if (!cred || cred.project !== project.slug)
-    return c.json(
-      { error: 'unknown or expired hook credential', reason: 'credential-unknown' },
-      401,
-    )
-  const body = await c.req.json<{ fireId?: unknown; path?: unknown; blob?: unknown }>()
-  // The host may only ask about what it was dispatched with. A mismatch is a bug
-  // or an attempt to widen the credential; either way it is not approved.
-  if (
-    body.fireId !== cred.fireId ||
-    body.path !== cred.path ||
-    body.blob !== cred.blob
-  )
-    return c.json(
-      { error: 'credential does not cover this hook version', reason: 'mismatch' },
-      403,
-    )
-  const store = await readHooksStore(project.hooksFile)
-  const approvals = effectiveApprovals(store)
-  if (!approvals.has(pairKey({ path: cred.path, blob: cred.blob })))
-    return c.json(
-      { error: 'this hook version is not approved', reason: 'not-approved' },
-      403,
-    )
-  return c.json({ ok: true })
-})
-
-// Withdraw a content approval. A version that is also on the trust root keeps
-// running: that approval came from the branch, and the way to withdraw it is to
-// stop trusting the branch.
-app.post('/api/:project/hooks/revoke', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  if (c.get('principal').kind !== 'ui')
-    return c.json({ error: 'not authorized to revoke hook approvals' }, 403)
-  const { pair, error } = await hookPairFromBody(c.req)
-  if (!pair) return c.json({ error }, 400)
-  await revokeHookPairs(project.hooksFile, [pair])
-  return c.json({ ok: true })
-})
-
-// Designate the branch whose hooks run without individual approval, or clear it
-// (`ref: null`). A remote-tracking ref rather than a local branch: advancing one
-// requires a push, so it passes whatever the remote enforces, where an agent that
-// can merge could otherwise approve its own hook.
-app.post('/api/:project/hooks/trust-root', async (c) => {
-  const project = PROJECT_BY_SLUG.get(c.req.param('project'))
-  if (!project) return c.json({ error: 'unknown project' }, 404)
-  if (c.get('principal').kind !== 'ui')
-    return c.json({ error: 'not authorized to set the trusted branch' }, 403)
-  const body = await c.req.json<{ ref?: unknown }>()
-  const raw = typeof body.ref === 'string' ? body.ref.trim() : ''
-  if (body.ref !== null && typeof body.ref !== 'string')
-    return c.json({ error: 'ref must be a string or null' }, 400)
-  if (raw && !isSafeTrustRoot(raw))
-    return c.json({ error: 'invalid branch name' }, 400)
-  const store = await setTrustRoot(project.hooksFile, raw || null)
-  return c.json({ ref: store.trustRoot ?? null })
 })
 
 // Flow names are bare filenames (<name>.js under the project's flows dir), so
@@ -3557,12 +3274,6 @@ async function moveTask(
     // on the run, not stored status — under the collapse an idle "paced" task
     // stores `riding` too, and it must stay archivable.
     if (archived && hasLiveRun(project.slug, id, task)) return { refused: 'riding' }
-    // Neither sweep reads archived/, so pending hook fires would wait there
-    // until a restore delivered them long after the event.
-    if (archived && task.pendingHooks) {
-      delete task.pendingHooks
-      await writeTask(path.join(fromDir, `${id}.json`), task)
-    }
     await rename(path.join(fromDir, `${id}.json`), path.join(toDir, `${id}.json`))
     taskLinkIndex.observeMove(project, id, task, archived)
     return { moved: task }

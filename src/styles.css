@@ -3141,105 +3141,21 @@ body.resizing-row {
   margin-left: auto;
 }
 
-/* The project's hook settings, shown in the detail pane in place of a
-   conversation, scrolling under the panel header. The two sections are
-   independent approval mechanisms, so they are siblings separated by the column
-   gap rather than one nested under the other. */
-.hooks-panel {
+/* The watcher settings, shown in the detail pane in place of a conversation,
+   scrolling under the panel header. */
+.watchers-panel {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 8px;
   padding: 20px 28px;
   overflow-y: auto;
 }
 
-.hooks-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.hooks-section-title {
-  font-size: 1em;
-  font-weight: 600;
-  margin: 0;
-}
-
-.hooks-note {
+.watchers-note {
   color: var(--muted);
   margin: 0;
-}
-
-.hooks-note-warn {
-  color: var(--wedged);
-}
-
-.hooks-branch-form {
-  display: flex;
-  gap: 8px;
-}
-
-.hooks-branch-input {
-  font: inherit;
-  color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 5px 8px;
-  width: 240px;
-}
-
-.hook-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.hook-row {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  border-top: 1px solid var(--border-secondary);
-  padding-top: 12px;
-}
-
-.hook-row-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.hook-name {
-  font-weight: 600;
-}
-
-.hook-trigger {
-  color: var(--muted);
-  flex: 1;
-}
-
-.hook-blob,
-.hook-path {
-  color: var(--muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.9em;
-}
-
-.hook-state {
-  color: var(--muted);
-}
-
-.hook-state.approved {
-  color: var(--landed);
-}
-
-.hook-note {
-  color: var(--muted);
 }
 
 .watcher-setting-list {
@@ -3265,31 +3181,13 @@ body.resizing-row {
   margin: 0;
 }
 
+.watcher-name {
+  font-weight: 600;
+}
+
 .watcher-setting-description {
   grid-column: 2;
   color: var(--muted);
-}
-
-/* Every button in the hooks panel — Approve and Withdraw, but Save too.
-   `.hook-approve` is the one variant that tints. */
-.hooks-button {
-  font: inherit;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-tinted);
-  color: var(--fg);
-  cursor: pointer;
-}
-
-.hook-approve {
-  border-color: color-mix(in srgb, var(--riding) 40%, var(--border));
-  color: var(--riding);
-}
-
-.hooks-button:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 /* ---- stats ---- */

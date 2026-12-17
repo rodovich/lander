@@ -12,7 +12,6 @@ import {
   daemonServes,
 } from './daemon'
 import { normalizeProjectPath, projectSlug } from './projects'
-import { clearHookRunState, mintHookCredential } from './hook-runs'
 import { clearAnnouncedFlows, setAnnouncedFlows } from './flows'
 import { observeWrites } from './store'
 import { MAX_ACTION_TEXT } from './task-actions'
@@ -271,176 +270,12 @@ describe('flow registry endpoint', () => {
   })
 })
 
-// The hooks endpoint's own half: who may ask, what it refuses to ask the daemon,
-// and how it fails when no daemon can answer. What a tree actually declares is
-// the daemon's answer (daemon/hooks.test.ts) and the join is the store's
-// (server/hooks.test.ts); no daemon is connected in this suite.
-describe('hooks endpoint', () => {
-  const get = (query: string) =>
-    app.request(`/api/${slug}/hooks${query}`, {
-      headers: { 'x-lander-ui-token': UI_TOKEN },
-    })
-
-  it('404s an unknown project', async () => {
-    const res = await app.request('/api/not-a-project/hooks', {
-      headers: { 'x-lander-ui-token': UI_TOKEN },
-    })
-    expect(res.status).toBe(404)
-  })
-
-  it('refuses an unidentified caller', async () => {
-    const res = await app.request(`/api/${slug}/hooks`)
-    expect(res.status).toBe(403)
-  })
-
-  it.each(['?trigger=../etc', '?by=a b', '?trigger=-x'])(
-    'rejects %s before it reaches the daemon',
-    async (query) => {
-      const res = await get(query)
-      expect(res.status).toBe(400)
-    },
-  )
-
-  it('404s a task it is asked to resolve against that does not exist', async () => {
-    const res = await get('?task=nosuchtask')
-    expect(res.status).toBe(404)
-  })
-
-  it('reports that no daemon can answer, rather than answering emptily', async () => {
-    const res = await get('?trigger=landed&by=agent')
-    // An empty hook list and "nobody could look" are different facts, and only
-    // one of them means "this task declares no hooks".
-    expect(res.status).toBe(503)
-    expect(await res.json()).toMatchObject({
-      error: 'no daemon connected for this project',
-    })
-  })
-})
-
-describe('hook approval', () => {
-  const CLEANUP = '.lander/hooks/landed/any/cleanup.js'
-  const store = () => path.join(dataRoot, 'hooks.json')
-  const readStore = async () =>
-    JSON.parse(await readFile(store(), 'utf8')) as {
-      trustRoot?: string | null
-      approved: { path: string; blob: string; via: string }[]
-    }
-
-  afterEach(async () => {
-    await rm(store(), { force: true })
-  })
-
-  const B1 = 'b10bb10bb10bb10bb10bb10bb10bb10bb10bb10b'
-  const B2 = 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe'
-
-  // An approved hook runs unattended with daemon privileges, so this is the
-  // strongest form of the reason /allow is human-only: a task must not be able to
-  // approve the hook that will run when it lands — nor, through the trusted
-  // branch, to approve every hook at once by naming a ref it can advance itself.
-  // Every one of the three, because they carry the same guard and only one of
-  // them being asserted is how the other two acquire a different one.
-  it.each([
-    ['approve', { path: CLEANUP, blob: B1 }],
-    ['revoke', { path: CLEANUP, blob: B1 }],
-    ['trust-root', { ref: 'origin/main' }],
-  ])('refuses a task and an anonymous caller on /%s', async (route, body) => {
-    const task = await createTask(`Hook ${route}`)
-    const raw = JSON.parse(
-      await readFile(path.join(tasksDir, `${task.id}.json`), 'utf8'),
-    )
-    const asTask: Record<string, string> = {
-      'x-lander-task': task.id,
-      'x-lander-project': slug,
-      'x-lander-token': raw.token,
-    }
-    for (const headers of [{} as Record<string, string>, asTask]) {
-      const res = await app.request(`/api/${slug}/hooks/${route}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...headers },
-        body: JSON.stringify(body),
-      })
-      expect(res.status).toBe(headers['x-lander-token'] ? 403 : 401)
-    }
-    expect(await readStore().catch(() => null)).toBeNull()
-  })
-
-  it.each([
-    ['/etc/passwd', B1],
-    ['.lander/hooks/landed/any/../../../evil.js', B1],
-    // Three segments, so it satisfies the shape while naming a traversal — the
-    // case a segment pattern that admits `..` would let through.
-    ['.lander/hooks/../../evil.js', B1],
-    [CLEANUP, 'not-a-blob'],
-    // A short object name: unambiguous to git, useless as a key in a set of
-    // exact strings, so it must not be stored as an approval that can never
-    // match the pair it was meant to approve.
-    [CLEANUP, 'b10bb10'],
-    [CLEANUP, ''],
-  ])('rejects (%s, %s)', async (hookPath, blob) => {
-    const res = await post(`/api/${slug}/hooks/approve`, { path: hookPath, blob })
-    expect(res.status).toBe(400)
-  })
-
-  // The daemon enumerates any five-segment `.lander/hooks/<t>/<by>/<name>.js`, so
-  // a name this route refused would be listed as pending with an Approve button
-  // that always fails.
-  it('accepts every path shape the daemon can enumerate', async () => {
-    const res = await post(`/api/${slug}/hooks/approve`, {
-      path: '.lander/hooks/ride-ended/any/clean up (2).js',
-      blob: B1,
-    })
-    expect(res.status).toBe(200)
-  })
-
-  it('records an approval, and withdrawing it removes it', async () => {
-    expect(
-      (await post(`/api/${slug}/hooks/approve`, { path: CLEANUP, blob: B1 })).status,
-    ).toBe(200)
-    expect((await readStore()).approved).toEqual([
-      { path: CLEANUP, blob: B1, via: 'content', at: expect.any(String) },
-    ])
-
-    // Monotonic in versions: approving a second version leaves the first.
-    await post(`/api/${slug}/hooks/approve`, { path: CLEANUP, blob: B2 })
-    expect((await readStore()).approved).toHaveLength(2)
-
-    await post(`/api/${slug}/hooks/revoke`, { path: CLEANUP, blob: B1 })
-    expect((await readStore()).approved.map((e) => e.blob)).toEqual([B2])
-  })
-
-  it('names a trusted branch and clears it, without touching approvals', async () => {
-    await post(`/api/${slug}/hooks/approve`, { path: CLEANUP, blob: B1 })
-    const named = await post(`/api/${slug}/hooks/trust-root`, { ref: 'origin/main' })
-    expect(await named.json()).toEqual({ ref: 'origin/main' })
-    expect((await readStore()).trustRoot).toBe('origin/main')
-
-    const cleared = await post(`/api/${slug}/hooks/trust-root`, { ref: null })
-    expect(await cleared.json()).toEqual({ ref: null })
-    const after = await readStore()
-    expect(after.trustRoot).toBeNull()
-    // Clearing the branch stops its approvals counting; it does not erase a
-    // human's.
-    expect(after.approved).toHaveLength(1)
-  })
-
-  it.each([
-    ['--upload-pack=evil', 'could be read as a flag'],
-    ['origin/../HEAD', 'traverses'],
-    // Refused by name rather than left to resolve to nothing: the trust root has
-    // to be a remote-tracking ref, because advancing one takes a push, where an
-    // agent that can merge could advance a local branch itself.
-    ['refs/heads/main', 'names a local branch'],
-  ])('refuses a branch name that %s', async (ref) => {
-    const res = await post(`/api/${slug}/hooks/trust-root`, { ref })
-    expect(res.status).toBe(400)
-  })
-})
-
 // A name over the limit is refused wherever one can be supplied, so the limit
 // generateTitle enforces on the model's answer cannot be bypassed by typing.
 describe('the title length limit', () => {
   const ID = 'tsk-titled'
   const seed = async (): Promise<void> => {
+    await mkdir(tasksDir, { recursive: true })
     await writeFile(
       path.join(tasksDir, `${ID}.json`),
       JSON.stringify({
@@ -491,8 +326,6 @@ describe('the title length limit', () => {
 // gate that silently stopped denying would still pass every test written from
 // the allowed side.
 describe('privileged paths by principal', () => {
-  afterEach(() => clearHookRunState())
-
   const seedTask = async (
     id: string,
     over: Record<string, unknown> = {},
@@ -652,8 +485,6 @@ describe('privileged paths by principal', () => {
       'messages', 'asks', 'asks/ask-1/answer', 'allow', 'seen', 'unread', 'star',
       'attachments'].map((route) => ['POST', `/tasks/auth-target/${route}`]),
     ['POST', '/attachments'],
-    ...['approve', 'revoke', 'trust-root', 'materialize'].map((route) =>
-      ['POST', `/hooks/${route}`]),
   ]
 
   it.each(mutations)('requires valid authentication for %s %s', async (method, route) => {
@@ -681,24 +512,6 @@ describe('privileged paths by principal', () => {
       expect(await readFile(file, 'utf8')).toBe(before)
       expect((await readdir(tasksDir)).sort()).toEqual(namesBefore)
     }
-  })
-
-  const hookless = mutations.filter(([, route]) => route !== '/hooks/materialize')
-  it.each(hookless)('does not accept a hook credential for %s %s', async (method, route) => {
-    await seedTask('auth-target')
-    const file = path.join(tasksDir, 'auth-target.json')
-    const before = await readFile(file, 'utf8')
-    const { token } = mintHookCredential({
-      project: slug, fireId: 'fire-auth',
-      path: '.lander/hooks/ride-ended/any/test.js', blob: 'b10b',
-    })
-    const res = await app.request(`/api/${slug}${route}`, {
-      method,
-      headers: { 'content-type': 'application/json', 'x-lander-hook-token': token },
-      body: '{',
-    })
-    expect(res.status).toBe(401)
-    expect(await readFile(file, 'utf8')).toBe(before)
   })
 
   it.each(['ui', 'task'])('accepts an authenticated %s mutation', async (caller) => {
@@ -972,143 +785,6 @@ describe('a task born without a name', () => {
   })
 })
 
-// Approval gates MATERIALIZATION, not only dispatch: a hook host asks again,
-// after it has been spawned and before it imports anything, and a human who
-// revoked in that window must be obeyed.
-describe('hook materialization re-check', () => {
-  const SUPERVISE = '.lander/hooks/ride-ended/any/supervise.js'
-  const BLOB = 'b10bb10bb10bb10bb10bb10bb10bb10bb10bb10b'
-  const store = () => path.join(dataRoot, 'hooks.json')
-
-  afterEach(async () => {
-    clearHookRunState()
-    await rm(store(), { force: true })
-  })
-
-  const mint = (over: Partial<Parameters<typeof mintHookCredential>[0]> = {}) =>
-    mintHookCredential({
-      project: slug,
-      fireId: 'fire-1-abc',
-      path: SUPERVISE,
-      blob: BLOB,
-      ...over,
-    })
-
-  const materialize = (
-    token: string | undefined,
-    body: Record<string, unknown>,
-  ) =>
-    app.request(`/api/${slug}/hooks/materialize`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(token ? { 'x-lander-hook-token': token } : {}),
-      },
-      body: JSON.stringify(body),
-    })
-
-  const ask = (token: string) =>
-    materialize(token, { fireId: 'fire-1-abc', path: SUPERVISE, blob: BLOB })
-
-  it('permits an approved pair', async () => {
-    await post(`/api/${slug}/hooks/approve`, { path: SUPERVISE, blob: BLOB })
-    const res = await ask(mint().token)
-    expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ ok: true })
-  })
-
-  // T7. The dispatch happened while the pair was approved; the revoke lands in
-  // the window between the spawn and the import.
-  it('refuses a pair revoked between dispatch and materialization', async () => {
-    await post(`/api/${slug}/hooks/approve`, { path: SUPERVISE, blob: BLOB })
-    const cred = mint()
-    expect((await ask(cred.token)).status).toBe(200)
-
-    await post(`/api/${slug}/hooks/revoke`, { path: SUPERVISE, blob: BLOB })
-    const res = await ask(cred.token)
-    expect(res.status).toBe(403)
-    expect(await res.json()).toMatchObject({ reason: 'not-approved' })
-  })
-
-  // Distinct from a revocation, and load-bearing: the server restarts on every
-  // `server/**` edit, taking the credential map with it, and a host mid-run then
-  // gets a miss that is nobody's fault. Collapsing the two would make the T7
-  // check above confoundable by an incidental hot-reload, and would burn a retry
-  // attempt on something that is not the fire's fault.
-  it('answers credential-unknown for a token it never held', async () => {
-    const res = await ask('not-a-token')
-    expect(res.status).toBe(401)
-    expect(await res.json()).toMatchObject({ reason: 'credential-unknown' })
-  })
-
-  it('answers credential-unknown once the credential has expired', async () => {
-    const cred = mint()
-    vi.useFakeTimers()
-    try {
-      vi.setSystemTime(new Date(Date.now() + 10 * 60_000))
-      const res = await ask(cred.token)
-      expect(res.status).toBe(401)
-      expect(await res.json()).toMatchObject({ reason: 'credential-unknown' })
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  // A credential names one version of one hook. Asking about anything else is
-  // how a narrow credential would become a broad one.
-  const mismatches: [string, { blob?: string; path?: string; fireId?: string }][] = [
-    ['a different blob', { blob: 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe' }],
-    ['a different path', { path: '.lander/hooks/landed/any/cleanup.js' }],
-    ['a different fire', { fireId: 'fire-2-abc' }],
-  ]
-  it.each(mismatches)('refuses %s', async (_label, over) => {
-    await post(`/api/${slug}/hooks/approve`, { path: SUPERVISE, blob: BLOB })
-    // Approve the other pair too, so the refusal is the credential's doing and
-    // not the approval store's.
-    if (over.path)
-      await post(`/api/${slug}/hooks/approve`, { path: over.path, blob: BLOB })
-    if (over.blob)
-      await post(`/api/${slug}/hooks/approve`, { path: SUPERVISE, blob: over.blob })
-    const res = await materialize(mint().token, {
-      fireId: 'fire-1-abc',
-      path: SUPERVISE,
-      blob: BLOB,
-      ...over,
-    })
-    expect(res.status).toBe(403)
-    expect(await res.json()).toMatchObject({ reason: 'mismatch' })
-  })
-
-  it('refuses a credential minted for another project', async () => {
-    await post(`/api/${slug}/hooks/approve`, { path: SUPERVISE, blob: BLOB })
-    const res = await ask(mint({ project: 'some-other-project' }).token)
-    expect(res.status).toBe(401)
-  })
-
-  it('confers nothing on routes that do not read it', async () => {
-    const token = mint().token
-    const hooked = (pathname: string, method = 'POST', body?: unknown) =>
-      app.request(pathname, {
-        method,
-        headers: {
-          'content-type': 'application/json',
-          'x-lander-hook-token': token,
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      })
-
-    expect((await hooked(`/api/${slug}/hooks`, 'GET')).status).toBe(403)
-    expect(
-      (await hooked(`/api/${slug}/hooks/approve`, 'POST', {
-        path: SUPERVISE,
-        blob: BLOB,
-      })).status,
-    ).toBe(401)
-    // And the approval store is untouched by any of it.
-    expect(await readFile(store(), 'utf8').catch(() => null)).toBeNull()
-  })
-})
-
 describe('server task provider behavior', () => {
   it.each([undefined, '', '   ', 42])(
     'requires a flow without a parent (%s)',
@@ -1319,11 +995,6 @@ describe('server task provider behavior', () => {
       'flow',
       'id',
       'items',
-      // Task hooks: the fires recorded and not yet dispatched. Deliberately
-      // served — it is not a secret, and "why did this not fire" is answered by
-      // seeing whether it was ever recorded. Stripped from the summary
-      // projection below, which exists to be small.
-      'pendingHooks',
       'readThrough',
       'revived',
       'rides',
@@ -1461,29 +1132,6 @@ describe('server task provider behavior', () => {
     const sent = await post(`/api/${slug}/tasks/${task.id}/messages`, { message: 'hello' })
     expect(sent.status).toBe(404)
     expect(await sent.json()).toEqual({ error: `task ${task.id} is archived` })
-  })
-
-  it('drops pending hook fires when a task is archived', async () => {
-    const id = 'tsk-archived-with-fires'
-    await writeFile(
-      path.join(tasksDir, `${id}.json`),
-      JSON.stringify({
-        id,
-        title: 'Archived with fires',
-        status: 'landed',
-        createdAt: AT,
-        updatedAt: AT,
-        shape: 2,
-        rides: [],
-        items: [],
-        pendingHooks: [{ id: 'fire-1-abc', trigger: 'landed', by: 'agent', at: AT }],
-      }),
-    )
-    expect((await post(`/api/${slug}/tasks/${id}/archive`, {})).status).toBe(200)
-
-    expect(
-      await readTaskField(id, 'pendingHooks', path.join(dataRoot, 'archived')),
-    ).toBeUndefined()
   })
 
   it('answers an app status request with 503 when no daemon is connected', async () => {
@@ -3337,11 +2985,6 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
 
   it.each([
     ['is mid-turn', 'wt-turn', { runId: 'run-wt-turn-sharer' }],
-    [
-      'has hook fires to dispatch',
-      'wt-fires',
-      { status: 'landed', pendingHooks: [{ id: 'fire-1-abc', trigger: 'landed', by: 'agent', at: AT }] },
-    ],
   ])('keeps a worktree while a task sharing it %s, and releases it after', async (_label, p, holding) => {
     const released = () =>
       received

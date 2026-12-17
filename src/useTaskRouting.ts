@@ -64,7 +64,7 @@ export function useTaskRouting({
   setProject: Dispatch<SetStateAction<string>>
   setView: Dispatch<SetStateAction<TaskView>>
   // Called on every navigation, for whatever the pane was showing instead of a
-  // task (the hooks panel). Must be stable.
+  // task (the stats or watchers panel). Must be stable.
   onNavigate: () => void
 }) {
   const initialKey = initialRef ? taskKey(initialRef.projectSlug, initialRef.id) : null

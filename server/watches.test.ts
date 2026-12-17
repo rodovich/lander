@@ -121,7 +121,7 @@ describe('arming a watch', () => {
       watch: { watcher: 'off', args: {} },
     })
     expect(off.status).toBe(400)
-    expect((await off.json()).error).toMatch(/Hooks panel/)
+    expect((await off.json()).error).toMatch(/Watchers panel/)
     expect(requestWatcherRun).not.toHaveBeenCalled()
   })
 

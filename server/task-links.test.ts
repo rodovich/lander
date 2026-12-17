@@ -18,7 +18,6 @@ beforeEach(async () => {
     runsDir: path.join(root, 'runs'),
     flowsDir: path.join(root, 'flows'),
     attachmentsDir: path.join(root, 'attachments'),
-    hooksFile: path.join(root, 'hooks.json'),
   }
   await Promise.all([
     mkdir(project.dataDir, { recursive: true }),

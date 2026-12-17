@@ -6,7 +6,6 @@ import type {
   AppStatus,
   FlowMeta,
   Item,
-  ProjectHooks,
   Task,
   TaskLink,
   TaskWithProject,
@@ -186,17 +185,6 @@ export async function loadStats(): Promise<StatsFacts> {
   return (await readJson('/api/stats')) as StatsFacts
 }
 
-// What a project's tree declares under .lander/hooks/, and each declared
-// version's approval state. Throws on failure — an empty list
-// here would be a claim ("this project declares no hooks") rather than a
-// degradation, so the caller shows the error instead.
-export async function loadHooks(slug: string): Promise<ProjectHooks> {
-  const r = await fetch(`/api/${slug}/hooks`, { headers: uiHeaders() })
-  const body = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(body.error ?? r.statusText)
-  return body as ProjectHooks
-}
-
 export async function loadWatchers(): Promise<Watcher[]> {
   const r = await fetch('/api/watchers', { headers: uiHeaders() })
   const body = await r.json().catch(() => ({}))
@@ -214,37 +202,6 @@ export async function setWatcherEnabled(name: string, enabled: boolean): Promise
   })
   const body = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(body.error ?? r.statusText)
-}
-
-// Approve, or withdraw approval of, one version of one hook. Human-only
-// server-side: an approved hook runs unattended with daemon privileges.
-export async function setHookApproval(
-  slug: string,
-  hook: { path: string; blob: string },
-  approved: boolean,
-): Promise<void> {
-  const r = await fetch(`/api/${slug}/hooks/${approved ? 'approve' : 'revoke'}`, {
-    method: 'POST',
-    headers: uiHeaders(),
-    body: JSON.stringify(hook),
-  })
-  const body = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(body.error ?? r.statusText)
-}
-
-// Name the branch whose hooks run without individual approval, or clear it.
-export async function setTrustedBranch(
-  slug: string,
-  ref: string | null,
-): Promise<string | null> {
-  const r = await fetch(`/api/${slug}/hooks/trust-root`, {
-    method: 'POST',
-    headers: uiHeaders(),
-    body: JSON.stringify({ ref }),
-  })
-  const body = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(body.error ?? r.statusText)
-  return (body.ref ?? null) as string | null
 }
 
 export async function loadTask(

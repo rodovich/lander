@@ -6,7 +6,7 @@ import { DetailHeader } from './detailHeader'
 import { ErrorBoundary } from './errorBoundary'
 import { dataTransferHasFiles } from './fileDrop'
 import { usePersistentState, useSessionState } from './hooks'
-import { HooksPanel } from './hooksPanel'
+import { WatchersPanel } from './watchersPanel'
 import { DEFAULT_TIME_FILTER, DEFAULT_VIEW, lastPathComponent } from './format'
 import { Navbar, pageTitle, type Panel } from './navbar'
 import { NewTaskForm } from './newTaskForm'
@@ -110,7 +110,7 @@ export function App() {
     finishTaskRemoval,
     setError,
   })
-  // Which navbar panel (stats, or the open project's hook settings) fills the
+  // Which navbar panel (stats, or the watcher settings) fills the
   // detail pane in place of the conversation, if any. Not persisted: it is a
   // place you go, not a mode the app should still be in tomorrow.
   const [panel, setPanel] = useState<Panel | null>(null)
@@ -346,9 +346,9 @@ export function App() {
                 onClose={leavePanel}
               />
             </ErrorBoundary>
-          ) : panel === 'hooks' && project ? (
-            <ErrorBoundary key="hooks" label="hooks" resetKey={project}>
-              <HooksPanel slug={project} onClose={leavePanel} />
+          ) : panel === 'watchers' && project ? (
+            <ErrorBoundary key="watchers" label="watchers">
+              <WatchersPanel onClose={leavePanel} />
             </ErrorBoundary>
           ) : current ? (
             <TaskLinkProvider value={resolveTaskLink}>

@@ -35,11 +35,8 @@ import {
   setTaskTurnContext,
   clearTaskThread,
   recordUndispatchedRide,
-  recordRideEnded,
-  MAX_PENDING_HOOKS,
   type Item,
   type MessageItem,
-  type PendingHook,
   type ScheduledMessage,
   type NotifyArming,
   type Ride,
@@ -221,9 +218,7 @@ describe('publicTask', () => {
     expect('allowEdits' in out).toBe(false)
   })
 
-  // `pendingHooks` is deliberately not stripped: "was a fire ever recorded" is
-  // the first thing anyone debugging a hook asks.
-  it('strips the hook bookkeeping, and the action record older tasks carry, but keeps pendingHooks', () => {
+  it('strips the hook bookkeeping older task records still carry', () => {
     const out = publicTask({
       id: 's',
       title: 't',
@@ -237,7 +232,7 @@ describe('publicTask', () => {
     expect('hookActions' in out).toBe(false)
     expect('hookActionsResetAt' in out).toBe(false)
     expect('hookFireSeq' in out).toBe(false)
-    expect('pendingHooks' in out).toBe(true)
+    expect('pendingHooks' in out).toBe(false)
   })
 
   it('serves the native item log (no legacy messages/events/asks projection)', () => {
@@ -822,15 +817,11 @@ describe('migrateArtifactsToAttachments', () => {
 })
 
 describe('checkoutReleasable', () => {
-  const fire = { id: 'f1', trigger: 'landed', by: 'human', at: 't' } as PendingHook
   const openRideOf: Ride[] = [{ id: 'r1', startedAt: 't' }]
   const closedRide: Ride[] = [{ id: 'r1', startedAt: 't', endedAt: 't2', outcome: 'done' }]
 
-  it('releases a landed task once its fires are dispatched and nothing runs', () => {
+  it('releases a landed task once nothing runs', () => {
     expect(checkoutReleasable({ status: 'landed', rides: closedRide }, { archived: false })).toBe(true)
-    expect(
-      checkoutReleasable({ status: 'landed', pendingHooks: [fire] }, { archived: false }),
-    ).toBe(false)
   })
 
   it('never releases under a live run or an open ride', () => {
@@ -844,11 +835,8 @@ describe('checkoutReleasable', () => {
     expect(checkoutReleasable({ status: 'wedged' }, { archived: false })).toBe(false)
   })
 
-  it('releases an archived task whatever its status, once its fires are dispatched', () => {
+  it('releases an archived task whatever its status', () => {
     expect(checkoutReleasable({ status: 'wedged' }, { archived: true })).toBe(true)
-    expect(
-      checkoutReleasable({ status: 'landed', pendingHooks: [fire] }, { archived: true }),
-    ).toBe(false)
   })
 
   it('releases a task whose manager has ended, whatever its status, once nothing runs', () => {
@@ -1034,139 +1022,12 @@ describe('recordStatusTransition', () => {
   })
 })
 
-// The trigger funnel: what a transition records for task hooks. The invariant
-// that matters most is negative — developing lander must not fire hooks — so
-// several of these assert that nothing was recorded.
-describe('the task-hook trigger funnel', () => {
-  const task = (status: string) => ({
-    status,
-    title: 'My task',
-    items: [] as Item[],
-    pendingHooks: undefined as PendingHook[] | undefined,
-    hookFireSeq: undefined as number | undefined,
-  })
-  const fires = (t: { pendingHooks?: PendingHook[] }) =>
-    (t.pendingHooks ?? []).map((f) => `${f.trigger}/${f.by}`)
-
-  describe('status crossings', () => {
-    it.each([
-      ['riding', 'wedged', ['wedged']],
-      ['riding', 'landed', ['landed']],
-      ['wedged', 'riding', ['unwedged']],
-      ['landed', 'riding', ['unlanded']],
-      ['wedged', 'landed', ['landed']],
-    ])('records its fires crossing %s → %s', (prev, next, triggers) => {
-      const t = task(prev)
-      recordStatusTransition(t, next, AT, 'human')
-      expect(fires(t)).toEqual(triggers.map((trigger) => `${trigger}/human`))
-      expect(t.pendingHooks![0]).toMatchObject({ at: AT })
-    })
-
-    // riding↔paced is not a crossing at all (both store as `riding`), and it
-    // is by far the most common move a task makes. Firing here would mean a hook
-    // per turn boundary on top of the ride-ended one.
-    it('records nothing when the status does not actually change', () => {
-      const t = task('riding')
-      recordStatusTransition(t, 'riding', AT, 'human')
-      expect(fires(t)).toEqual([])
-    })
-
-    // `by` is half the selection axis: a hook under `landed/agent/` must not see
-    // a human's landing, and vice versa. Carried verbatim rather than mapped, so
-    // a new principal needs no change here.
-    it.each(['human', 'agent', 'task', 'system'])('carries by=%s', (by) => {
-      const t = task('riding')
-      recordStatusTransition(t, 'landed', AT, by)
-      expect(t.pendingHooks![0].by).toBe(by)
-    })
-
-    it('gives each fire a distinct, persisted id', () => {
-      const t = task('riding')
-      recordStatusTransition(t, 'wedged', AT, 'human')
-      t.status = 'wedged'
-      recordStatusTransition(t, 'riding', AT, 'human')
-      const ids = t.pendingHooks!.map((f) => f.id)
-      expect(new Set(ids).size).toBe(2)
-      expect(t.hookFireSeq).toBe(2)
-    })
-
-    // Oldest first, because the dispatcher has not landed yet and a daemon
-    // outage holds entries rather than dropping them.
-    it('caps the backlog', () => {
-      const t = task('riding')
-      for (let i = 0; i < MAX_PENDING_HOOKS + 5; i++) {
-        t.status = i % 2 === 0 ? 'riding' : 'wedged'
-        recordStatusTransition(t, i % 2 === 0 ? 'wedged' : 'riding', AT, 'human')
-      }
-      expect(t.pendingHooks).toHaveLength(MAX_PENDING_HOOKS)
-      // The counter keeps climbing, so a dropped fire's id can never recur.
-      expect(t.hookFireSeq).toBe(MAX_PENDING_HOOKS + 5)
-    })
-  })
-
-  describe('ride-ended', () => {
-    const ride = { id: 'ride-1', startedAt: AT }
-
-    it.each([
-      ['done', 'agent'],
-      ['error', 'system'],
-    ] as const)('records a %s ride as by=%s', (outcome, by) => {
-      const t = task('riding')
-      recordRideEnded(t, ride, outcome, AT)
-      expect(fires(t)).toEqual([`ride-ended/${by}`])
-      expect(t.pendingHooks![0]).toMatchObject({ rideId: 'ride-1', outcome })
-    })
-
-    // A human or a sibling interrupting a riding task has already recorded its
-    // own status crossing with the right principal. Firing supervision here is
-    // the "nudge it back to work and undo the interrupt" failure, so it is
-    // excluded structurally rather than left for every body to filter.
-    it('records nothing for an interrupted ride', () => {
-      const t = task('riding')
-      recordRideEnded(t, ride, 'interrupted', AT)
-      expect(fires(t)).toEqual([])
-    })
-
-    // The mechanical-failure case the trigger exists for must survive that
-    // exclusion: an idle-timeout kill settles interrupted:false / exitCode 1, so
-    // it arrives as `error`, not as an interrupt.
-    it('still records the idle-kill shape', () => {
-      const t = task('riding')
-      recordRideEnded(t, ride, 'error', AT)
-      expect(fires(t)).toEqual(['ride-ended/system'])
-    })
-
-    // closeRide no-ops with no open ride, so an unguarded record would emit a
-    // fire naming a ride that some other path closed for another reason.
-    it('records nothing when no ride was open', () => {
-      const t = task('riding')
-      recordRideEnded(t, undefined, 'done', AT)
-      expect(fires(t)).toEqual([])
-    })
-  })
-
-  // The first invariant of the whole feature: developing lander in the instance
-  // doing the developing must not fire hooks. `closeRide` has five callers, two
-  // of which (recoverQueues, driveTask's finally) run on a boot or a drain and
-  // close rides as `interrupted`. Sourcing from closeRide itself would turn every
-  // `server/**` edit into a burst of fires.
-  it('records nothing when closeRide is called directly', () => {
-    const t = { ...task('riding'), rides: [{ id: 'ride-1', startedAt: AT }] }
-    closeRide(t, 'interrupted', AT)
-    closeRide(t, 'done', AT)
-    expect(fires(t)).toEqual([])
-  })
-
-  // The third close site: this one does not merely close a ride, it opens and
-  // closes a complete one, from runTurn's pre-startRide failures — which are the
-  // "wedged for mechanical reasons" case supervision exists for.
-  it('records exactly one fire for a synthesized error ride', () => {
-    const t = { ...task('riding'), rides: [] as Ride[] }
+describe('recordUndispatchedRide', () => {
+  it('opens and closes one error ride with no message in the agent’s voice', () => {
+    const t = { items: [] as Item[], rides: [] as Ride[] }
     recordUndispatchedRide(t, AT)
-    expect(fires(t)).toEqual(['ride-ended/system'])
-    expect(t.pendingHooks![0].rideId).toBe(t.rides[0].id)
+    expect(t.rides).toHaveLength(1)
     expect(t.rides[0].outcome).toBe('error')
-    // No agent ran, so the ride carries no message in its voice.
     expect(t.items.filter((i) => i.kind === 'message')).toEqual([])
   })
 })

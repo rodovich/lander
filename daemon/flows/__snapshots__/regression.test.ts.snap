@@ -72,7 +72,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -83,16 +82,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -218,7 +207,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -229,16 +217,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -360,7 +338,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -371,16 +348,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -503,7 +470,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 2,
     "id": "task-1",
     "items": [
       {
@@ -543,22 +509,6 @@ GIT-SNAPSHOT-STUB
         "origin": "retry",
         "prompt": "The assistant run failed: Failed to authenticate: OAuth session expired and could not be refreshed",
         "state": "open",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "system",
-        "id": "fire-1-mjuohs00",
-        "trigger": "wedged",
-      },
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "system",
-        "id": "fire-2-mjuohs00",
-        "outcome": "error",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "retry": {
@@ -706,7 +656,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -717,16 +666,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -848,7 +787,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -870,16 +808,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "I was blocked",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -1025,7 +953,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -1072,16 +999,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -1243,7 +1160,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -1254,16 +1170,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "starting",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -1373,7 +1279,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 1,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -1384,16 +1289,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -1518,7 +1413,6 @@ Note: your previous turn ended in sub/dir. Depending how you moved there, that l
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -1529,16 +1423,6 @@ Note: your previous turn ended in sub/dir. Depending how you moved there, that l
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -1661,7 +1545,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -1672,16 +1555,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -1803,7 +1676,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -1837,16 +1709,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -2006,7 +1868,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -2017,16 +1878,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "hello there",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -2148,7 +1999,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 2,
     "id": "task-1",
     "items": [
       {
@@ -2189,22 +2039,6 @@ GIT-SNAPSHOT-STUB
         "origin": "retry",
         "prompt": "Usage limit reached.",
         "state": "open",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "system",
-        "id": "fire-1-mjuohs00",
-        "trigger": "wedged",
-      },
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "system",
-        "id": "fire-2-mjuohs00",
-        "outcome": "error",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "retry": {
@@ -2327,7 +2161,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 1,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -2338,16 +2171,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "resumed",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -2474,7 +2297,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -2485,16 +2307,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -2620,7 +2432,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -2631,16 +2442,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -2763,7 +2564,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 8,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -2774,16 +2574,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-2",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-2",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -2905,7 +2695,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -2929,16 +2718,6 @@ b.ts",
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -3078,7 +2857,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -3127,16 +2905,6 @@ b.md",
         "rideId": "ride-1",
         "role": "flow",
         "text": "there are 2",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -3314,7 +3082,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -3359,16 +3126,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -3542,7 +3299,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -3553,16 +3309,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -3677,7 +3423,6 @@ exports[`claude transcript regressions > unchanged turn context is not re-sent 1
         "git": "sha256:358fae196c81fca8dd367c0e2b9268f085ba18c6d97afc97455428a73821cffc",
       },
     },
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -3688,16 +3433,6 @@ exports[`claude transcript regressions > unchanged turn context is not re-sent 1
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -3824,7 +3559,6 @@ GIT-SNAPSHOT-STUB
       },
     },
     "flowStateRev": 3,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -3853,16 +3587,6 @@ GIT-SNAPSHOT-STUB
         "rideId": "ride-1",
         "role": "flow",
         "text": "all done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -4024,7 +3748,6 @@ You have a ride scheduled for 3:00:00 PM. Calling \`lander ride\` replaces the s
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -4034,16 +3757,6 @@ You have a ride scheduled for 3:00:00 PM. Calling \`lander ride\` replaces the s
         "rideId": "ride-1",
         "role": "flow",
         "text": "ok",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -4128,7 +3841,6 @@ do the thing",
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -4138,16 +3850,6 @@ do the thing",
         "rideId": "ride-1",
         "role": "flow",
         "text": "codex says hi",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -4232,7 +3934,6 @@ do the thing",
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -4254,16 +3955,6 @@ b.ts",
         "rideId": "ride-1",
         "role": "flow",
         "text": "listed the files",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -4376,7 +4067,6 @@ do the thing",
       "sessionId": "thread-1",
     },
     "flowStateRev": 1,
-    "hookFireSeq": 2,
     "id": "task-1",
     "items": [
       {
@@ -4417,22 +4107,6 @@ upstream blew up",
         "origin": "retry",
         "prompt": "The assistant run failed: upstream blew up",
         "state": "open",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "system",
-        "id": "fire-1-mjuohs00",
-        "trigger": "wedged",
-      },
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "system",
-        "id": "fire-2-mjuohs00",
-        "outcome": "error",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "retry": {
@@ -4519,7 +4193,6 @@ do the thing",
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -4532,16 +4205,6 @@ do the thing",
         "rideId": "ride-1",
         "rule": "command_execution(false)",
         "status": "failed",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -4648,7 +4311,6 @@ do the thing",
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -4668,16 +4330,6 @@ do the thing",
         "rideId": "ride-1",
         "role": "flow",
         "text": "edited it",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -4790,7 +4442,6 @@ To view an image, open its local path with your image-viewing tool:
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -4800,16 +4451,6 @@ To view an image, open its local path with your image-viewing tool:
         "rideId": "ride-1",
         "role": "flow",
         "text": "looked",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -4894,7 +4535,6 @@ do the thing",
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -4907,16 +4547,6 @@ do the thing",
         "rideId": "ride-9",
         "rule": "command_execution(echo again)",
         "status": "ok",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-9",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -5011,7 +4641,6 @@ do the thing",
       "sessionId": "thread-1",
     },
     "flowStateRev": 1,
-    "hookFireSeq": 2,
     "id": "task-1",
     "items": [
       {
@@ -5062,22 +4691,6 @@ model refused",
         "origin": "retry",
         "prompt": "The assistant run failed: model refused",
         "state": "open",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "system",
-        "id": "fire-1-mjuohs00",
-        "trigger": "wedged",
-      },
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "system",
-        "id": "fire-2-mjuohs00",
-        "outcome": "error",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "retry": {
@@ -5179,7 +4792,6 @@ do the thing",
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -5189,16 +4801,6 @@ do the thing",
         "rideId": "ride-1",
         "role": "flow",
         "text": "ok",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -5293,7 +4895,6 @@ To view an image, open its local path with your image-viewing tool:
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 1,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -5303,16 +4904,6 @@ To view an image, open its local path with your image-viewing tool:
         "rideId": "ride-1",
         "role": "flow",
         "text": "looked",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -5400,7 +4991,6 @@ do the thing",
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 1,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -5410,16 +5000,6 @@ do the thing",
         "rideId": "ride-1",
         "role": "flow",
         "text": "resumed",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -5509,7 +5089,6 @@ You were landed when this message arrived; the message changed your status to ri
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 2,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -5519,16 +5098,6 @@ You were landed when this message arrived; the message changed your status to ri
         "rideId": "ride-1",
         "role": "flow",
         "text": "ok",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -5614,7 +5183,6 @@ do the thing",
       "taskPrompt": "sha256:3af023016e80fe609115753a5d742c4e508418b09c65442ba966bf2041aa808f",
     },
     "flowStateRev": 8,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -5624,16 +5192,6 @@ do the thing",
         "rideId": "ride-2",
         "role": "flow",
         "text": "second ride",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-2",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
@@ -5718,7 +5276,6 @@ do the thing",
       "sessionId": "thread-1",
     },
     "flowStateRev": 1,
-    "hookFireSeq": 2,
     "id": "task-1",
     "items": [
       {
@@ -5759,22 +5316,6 @@ model refused",
         "origin": "retry",
         "prompt": "The assistant run failed: model refused",
         "state": "open",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "system",
-        "id": "fire-1-mjuohs00",
-        "trigger": "wedged",
-      },
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "system",
-        "id": "fire-2-mjuohs00",
-        "outcome": "error",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "retry": {
@@ -5867,7 +5408,6 @@ do the thing",
       },
     },
     "flowStateRev": 3,
-    "hookFireSeq": 1,
     "id": "task-1",
     "items": [
       {
@@ -5877,16 +5417,6 @@ do the thing",
         "rideId": "ride-1",
         "role": "flow",
         "text": "done",
-      },
-    ],
-    "pendingHooks": [
-      {
-        "at": "2026-01-01T00:00:00.000Z",
-        "by": "agent",
-        "id": "fire-1-mjuohs00",
-        "outcome": "done",
-        "rideId": "ride-1",
-        "trigger": "ride-ended",
       },
     ],
     "rides": [
