@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BlockedSummary, GrantControl, GrantedRules, grantScopes, RuleRow, UnknownBlockedNote } from './grants'
+import { BlockedSummary, GrantControl, GrantedRules, RuleRow, UnknownBlockedNote } from './grants'
+import { grantScopes } from './taskMeta'
 
 const noop = async () => true
 

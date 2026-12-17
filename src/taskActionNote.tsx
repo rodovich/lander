@@ -2,7 +2,8 @@ import type { ReactNode } from 'react'
 import { formatTimestamp } from './format'
 import { useTaskLink } from './taskLinkContext'
 import { taskHref } from './taskRef'
-import { statusClass, TaskChip, TimelineNote } from './timelineNote'
+import { statusClass } from './taskMeta'
+import { TaskChip, TimelineNote } from './timelineNote'
 import type {
   TaskActionItem,
   TaskActionRef,

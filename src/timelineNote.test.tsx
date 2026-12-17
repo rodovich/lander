@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { statusClass, TaskChip, TimelineNote } from './timelineNote'
+import { statusClass } from './taskMeta'
+import { TaskChip, TimelineNote } from './timelineNote'
 
 const AT = '2026-08-21T20:00:00.000Z'
 

@@ -1,17 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { Collapsible, CollapsibleRow } from './collapsible'
 import { formatTaskLinkTooltip, formatTimestamp } from './format'
-import { TASK_ID, type TaskLinkResolver } from './markdown'
-
-// The statuses that have a tint of their own. Anything else — a status this
-// client doesn't know, or one carrying whitespace that would inject a second
-// class — renders untinted rather than as a broken selector.
-const TINTED = new Set(['riding', 'paced', 'wedged', 'landed'])
-
-// The variant token a status contributes to a className, or nothing.
-export function statusClass(status: string | undefined): string {
-  return status && TINTED.has(status) ? ` ${status}` : ''
-}
+import type { TaskLinkResolver } from './markdown'
+import { statusClass } from './taskMeta'
+import { TASK_ID } from './taskRef'
 
 export function TaskStatus({ status }: { status: string }) {
   return <span className={`task-status${statusClass(status)}`}>{status}</span>

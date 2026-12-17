@@ -4,7 +4,8 @@ import { MessageText } from './messageText'
 import { ContextNote } from './contextNote'
 import { RepromptNote } from './repromptNote'
 import { TaskActionNote } from './taskActionNote'
-import { ToolStep, toolDetail } from './toolStep'
+import { toolDetail } from './toolDetail'
+import { ToolStep } from './toolStep'
 import { planTurnActions } from './turnActions'
 import {
   foldSummary,

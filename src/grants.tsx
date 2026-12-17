@@ -4,6 +4,7 @@ import { useAnchoredPopup } from './hooks'
 import { IconButton } from './iconButton'
 import { KebabMenu } from './menus'
 import type { BlockedRequest } from './permissions'
+import { grantScopes, type GrantScope } from './taskMeta'
 import type { FlowCaps, Task } from './types'
 
 // The no-smoking-style prohibition mark — a circle with a diagonal slash, no
@@ -25,15 +26,9 @@ function BlockedIcon() {
   )
 }
 
-type GrantScope = 'task' | 'project'
-
 // What a row was granted as: the scope, and the rule text as it stood when
 // granted — which may differ from the rule the row was seeded with.
 export type Granted = { scope: GrantScope; rule: string }
-
-export function grantScopes(grants: FlowCaps['grants']): GrantScope[] {
-  return (['task', 'project'] as const).filter((scope) => grants[scope])
-}
 
 // One editable permission rule with a kebab of grant scopes, drawn by RulePopup.
 // The rule string is click-to-edit like the task title — click swaps in an input

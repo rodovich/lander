@@ -1,5 +1,5 @@
 import { taskRefFromPath } from './taskRef'
-import type { DateCategory, TaskView, TimeFilter } from './types'
+import type { AskOption, DateCategory, EventItem, TaskView, TimeFilter } from './types'
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`
@@ -84,6 +84,22 @@ export const VIEW_LABELS: Record<TaskView, string> = {
   archived: 'Archived',
 }
 
+// How each lifecycle event verb reads, in the timeline and in the
+// conversation's markdown copy alike.
+export const EVENT_VERB: Record<EventItem['eventKind'], string> = {
+  launched: 'launched',
+  scheduled: 'scheduled',
+  awaiting: 'awaiting',
+  wedged: 'wedged',
+  unwedged: 'un-wedged',
+  landed: 'landed',
+  unlanded: 'un-landed',
+  renamed: 'renamed',
+  relaunched: 'relaunched',
+  notified: 'received a notification',
+  'cleanup-failed': 'cleanup failed',
+}
+
 export const DEFAULT_TIME_FILTER: TimeFilter = 'any'
 export const DEFAULT_VIEW: TaskView = 'inbox'
 
@@ -91,6 +107,21 @@ export const DEFAULT_VIEW: TaskView = 'inbox'
 // in the task list without showing the whole path.
 export function lastPathComponent(p: string): string {
   return p.split('/').filter(Boolean).pop() ?? p
+}
+
+// The page title: the open project's leaf, then the time filter and view when
+// they aren't the defaults ("lander • Today • Unread").
+export function pageTitle(
+  projectPath: string | undefined,
+  timeFilter: TimeFilter,
+  view: TaskView,
+): string {
+  const parts = [
+    projectPath ? lastPathComponent(projectPath) : '',
+    timeFilter === DEFAULT_TIME_FILTER ? '' : TIME_FILTER_LABELS[timeFilter],
+    view === DEFAULT_VIEW ? '' : VIEW_LABELS[view],
+  ].filter(Boolean)
+  return parts.length ? parts.join(' • ') : 'lander'
 }
 
 // Abbreviate a token count for the compact corner readout: exact below 1,000,
@@ -154,4 +185,13 @@ export function retryResetTime(retry?: { resetsAt?: string }): string | undefine
   const at = retry?.resetsAt
   if (!at || Date.parse(at) <= Date.now()) return undefined
   return formatResetTime(at)
+}
+
+// An option's display label, appending its scheduled clock time while that time
+// is still in the future (e.g. "Retry when the limit resets (3:00 PM)"); once
+// past, the option answers immediately and the bare label reads right. This is
+// the retry bar's old reset-time logic, generalized to any at-carrying option.
+export function askOptionLabel(opt: AskOption): string {
+  const clock = retryResetTime({ resetsAt: opt.at })
+  return clock ? `${opt.label} (${clock})` : opt.label
 }

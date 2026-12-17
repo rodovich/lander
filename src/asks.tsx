@@ -11,20 +11,11 @@
 // rendering after the form is gone rather than taking the history with it.
 
 import { useState } from 'react'
-import { retryResetTime } from './format'
+import { askOptionLabel } from './format'
 import { Markdown } from './markdown'
 import { KebabMenu } from './menus'
 import { useTaskLink } from './taskLinkContext'
 import type { AskItem, AskOption } from './types'
-
-// An option's display label, appending its scheduled clock time while that time
-// is still in the future (e.g. "Retry when the limit resets (3:00 PM)"); once
-// past, the option answers immediately and the bare label reads right. This is
-// the retry bar's old reset-time logic, generalized to any at-carrying option.
-export function askOptionLabel(opt: AskOption): string {
-  const clock = retryResetTime({ resetsAt: opt.at })
-  return clock ? `${opt.label} (${clock})` : opt.label
-}
 
 export function AskForm({
   ask,

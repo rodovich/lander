@@ -1,30 +1,9 @@
 import { memo } from 'react'
-import {
-  DEFAULT_TIME_FILTER,
-  DEFAULT_VIEW,
-  TIME_FILTER_LABELS,
-  VIEW_LABELS,
-  lastPathComponent,
-} from './format'
+import { lastPathComponent } from './format'
 import type { FlowTelemetry } from './api'
 import { SegmentedControl } from './segmentedControl'
 import { UsageButton } from './telemetry'
-import type { Project, TaskView, TimeFilter } from './types'
-
-// The page title: the open project's leaf, then the time filter and view when
-// they aren't the defaults ("lander • Today • Unread").
-export function pageTitle(
-  projectPath: string | undefined,
-  timeFilter: TimeFilter,
-  view: TaskView,
-): string {
-  const parts = [
-    projectPath ? lastPathComponent(projectPath) : '',
-    timeFilter === DEFAULT_TIME_FILTER ? '' : TIME_FILTER_LABELS[timeFilter],
-    view === DEFAULT_VIEW ? '' : VIEW_LABELS[view],
-  ].filter(Boolean)
-  return parts.length ? parts.join(' • ') : 'lander'
-}
+import type { Project } from './types'
 
 // The panels the navbar's buttons open in the detail pane, in place of a task.
 export type Panel = 'stats' | 'watchers'

@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { FlowTelemetry } from './api'
-import { Navbar, pageTitle, type Panel } from './navbar'
+import { pageTitle } from './format'
+import { Navbar, type Panel } from './navbar'
 import type { Project } from './types'
 
 const P = (path: string): Project => ({

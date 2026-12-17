@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { safeHref, Markdown } from './markdown'
+import { Markdown } from './markdown'
+import { safeHref } from './markdownLinks'
 
 const render = (text: string) => renderToStaticMarkup(<Markdown text={text} />)
 

@@ -17,9 +17,8 @@
 // a still-running one included, where the view leaves a running turn whole
 // while its shape is still changing.
 
-import { formatTimestamp } from './format'
-import { EVENT_VERB } from './lifecycleNote'
-import { toolDetail } from './toolStep'
+import { EVENT_VERB, formatTimestamp } from './format'
+import { toolDetail } from './toolDetail'
 import { blockquote, oneLine, REPROMPT_LABEL } from '../shared/conversationText'
 import { contextLabel, contextSummary } from '../shared/context'
 import {

@@ -1,6 +1,6 @@
 // The lander widget, which runs only as the classic script the web server
 // bundles at /widget.js: `document.currentScript` is null in a module.
-import type { Gallery } from '../src/attachments'
+import type { Gallery } from '../src/galleryContext'
 import { describeElement } from './describeElement'
 import { PREVIEW_PARAM, type EmbedMessage, type WidgetMessage } from './messages'
 import { keepOwnPresses } from './ownPresses'

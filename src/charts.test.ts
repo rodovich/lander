@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { heatStep, niceStep, readout } from './charts'
+import { heatStep, niceStep, readout } from './chartMath'
 
 describe('heatStep', () => {
   it('leaves zero empty and spreads the rest over five shades', () => {

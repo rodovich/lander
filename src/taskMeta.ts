@@ -52,6 +52,16 @@ export function ranUnderCurrentFlow(task: Task, ride: Ride): boolean {
   return !ride.flow || ride.flow === taskFlowName(task)
 }
 
+// The statuses that have a tint of their own. Anything else — a status this
+// client doesn't know, or one carrying whitespace that would inject a second
+// class — renders untinted rather than as a broken selector.
+const TINTED = new Set(['riding', 'paced', 'wedged', 'landed'])
+
+// The variant token a status contributes to a className, or nothing.
+export function statusClass(status: string | undefined): string {
+  return status && TINTED.has(status) ? ` ${status}` : ''
+}
+
 export const NO_GRANTS: FlowCaps['grants'] = { task: false, project: false }
 
 export function taskGrants(
@@ -60,6 +70,12 @@ export function taskGrants(
 ): FlowCaps['grants'] {
   const flow = taskFlowName(task)
   return (flow && flows.find((f) => f.name === flow)?.capabilities.grants) || NO_GRANTS
+}
+
+export type GrantScope = 'task' | 'project'
+
+export function grantScopes(grants: FlowCaps['grants']): GrantScope[] {
+  return (['task', 'project'] as const).filter((scope) => grants[scope])
 }
 
 // Undefined when no ride has reported usage at all.

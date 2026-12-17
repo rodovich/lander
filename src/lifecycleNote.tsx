@@ -1,25 +1,9 @@
-import { formatTimestamp } from './format'
+import { EVENT_VERB, formatTimestamp } from './format'
 import { MessageNote } from './messageNote'
 import { useTaskLink } from './taskLinkContext'
 import { taskHref } from './taskRef'
 import { TaskChip, TaskMentions, TimelineNote } from './timelineNote'
 import type { EventItem, MessageItem } from './types'
-
-// How each lifecycle event verb reads in the timeline. Exported so the
-// conversation's markdown copy words an event the way this row does.
-export const EVENT_VERB: Record<EventItem['eventKind'], string> = {
-  launched: 'launched',
-  scheduled: 'scheduled',
-  awaiting: 'awaiting',
-  wedged: 'wedged',
-  unwedged: 'un-wedged',
-  landed: 'landed',
-  unlanded: 'un-landed',
-  renamed: 'renamed',
-  relaunched: 'relaunched',
-  notified: 'received a notification',
-  'cleanup-failed': 'cleanup failed',
-}
 
 // A lifecycle event shown inline in the conversation: the task's name (as of
 // that moment) followed by the verb — e.g. "Fix the parser launched". The verb

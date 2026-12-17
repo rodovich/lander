@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { CopyButton } from './copyButton'
 import { useAnchoredPopup } from './hooks'
-import { CloseIcon, IconButton, KebabIcon, isolatedButtonHandlers } from './iconButton'
+import { isolatedButtonHandlers } from './buttonHandlers'
+import { CloseIcon, IconButton, KebabIcon } from './iconButton'
 import type { TaskAction, TaskActionOption } from './taskActions'
 
 // Copies a task's id, styled to sit beside the title's sparkle and fade in with

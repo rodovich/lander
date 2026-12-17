@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { EmbedPreview, EmbedTask, isFramed, tellWidget } from './embed'
+import { EmbedPreview, EmbedTask } from './embed'
+import { isFramed, tellWidget } from './embedFrame'
 import { ErrorBoundary } from './errorBoundary'
 import { taskRefFromQuery } from './taskRef'
 import { PREVIEW_PARAM } from '../widget/messages'

@@ -15,8 +15,10 @@ import type { Element, ElementContent, Root as HastRoot, Text as HastText } from
 import { unblockquote } from '../shared/conversationText'
 import { CopyButton } from './copyButton'
 import { formatTaskLinkTooltip } from './format'
+import { safeHref } from './markdownLinks'
 import { timed } from './perf'
 import { remarkMath } from './remarkMath'
+import { TASK_ID } from './taskRef'
 
 // Message Markdown: CommonMark plus GFM, rendered by react-markdown to React
 // elements (never HTML strings), so raw HTML in a message shows as the literal
@@ -31,30 +33,6 @@ export type TaskLinkResolver = (
   id: string,
   projectSlug?: string,
 ) => { href: string; title: string; status: string; activityAt?: string } | undefined
-
-// Only allow link schemes that can't execute script.
-export function safeHref(url: string): string | undefined {
-  const trimmed = url.trim()
-  if (/^(https?:|mailto:)/i.test(trimmed)) return trimmed
-  if (trimmed.startsWith('/') || trimmed.startsWith('#')) return trimmed
-  return undefined
-}
-
-// A bare task reference, standing alone rather than embedded in a longer
-// identifier. Two id formats have existed, and both appear
-// in stored history:
-//   - the 36-char uuid legacy tasks are still keyed by, which the server
-//     minted (and handed claude as its --session-id) before bee1aab;
-//   - the 10-char token drawn from the `[A-Za-z0-9_-]` alphabet minted since,
-//     which is what `newTaskId` has always produced.
-// The 8..10 bound therefore covers a whole current id plus the two legacy
-// *short* forms that old messages abbreviate one to: the first 8 hex chars of
-// a uuid, and the 8- or 9-char prefix of a current id that the task prompt
-// once told agents to print. The CLI no longer accepts either — this is
-// display-only, so those older conversations keep linking. 8 is the floor
-// because it is long enough that an ordinary word rarely collides.
-export const TASK_ID =
-  /(?<![0-9A-Za-z_-])(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-Za-z_-]{8,10})(?![0-9A-Za-z_-])/gi
 
 const TASK_MENTION_CLASS = 'task-mention'
 

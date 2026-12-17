@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { FilePreviewModal, MessageAttachments } from './attachments'
 import {
   adjacentFileIndex,
-  FilePreviewModal,
   HTML_PREVIEW_SANDBOX,
   imageScaleStyle,
-  MessageAttachments,
   previewKind,
   sandboxedHtml,
-} from './attachments'
+} from './attachmentPreview'
 import type { Attachment } from './types'
 
 const file = (mime: string, name = 'file'): Attachment => ({

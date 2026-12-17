@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { errorMessage } from '../shared/errorMessage'
 import { loadAttachment, loadTask } from './api'
-import { GalleryModal, OpenGalleryContext, type Gallery } from './attachments'
+import { GalleryModal } from './attachments'
+import { isFramed, tellWidget } from './embedFrame'
+import { OpenGalleryContext, type Gallery } from './galleryContext'
 import { Composer } from './composer'
 import type { AttachFiles } from './composerPanel'
 import { Conversation } from './conversation'
@@ -22,7 +24,7 @@ import { useReplyDrafts } from './useReplyDrafts'
 import { useTaskActions } from './useTaskActions'
 import { POLL_GAP_MS } from './useTaskData'
 import { useTimelineDisclosure } from './useTimelineDisclosure'
-import type { EmbedMessage, WidgetMessage } from '../widget/messages'
+import type { WidgetMessage } from '../widget/messages'
 
 const COMPOSER_HEIGHT = 135
 const DRAG_THRESHOLD = 5
@@ -166,14 +168,6 @@ function useEmbeddedTask(taskRef: TaskRef, onPollError: (message: string | null)
 
   return { ...fencedTasks, refresh: load }
 }
-
-// The widget's panel holds this page in a frame of another origin, and the
-// two talk only through these messages.
-export const isFramed = () => window.parent !== window
-
-// Sent to any origin, since the frame doesn't know the page's, and only a page
-// lander lets frame the task can receive it.
-export const tellWidget = (message: EmbedMessage) => window.parent.postMessage(message, '*')
 
 function useWidgetMessage<T extends WidgetMessage['type']>(
   type: T,

@@ -1,7 +1,7 @@
 // The widget and the embed pages in its frames talk only through these
 // messages: the panel's frame holds the conversation, and the preview frame
 // shows an attachment over the whole page.
-import type { Gallery } from '../src/attachments'
+import type { Gallery } from '../src/galleryContext'
 
 // The query parameter that makes an embed page the preview frame's.
 export const PREVIEW_PARAM = 'preview'

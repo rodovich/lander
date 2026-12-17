@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { AskForm, askOptionLabel } from './asks'
+import { AskForm } from './asks'
+import { askOptionLabel } from './format'
 import type { AskItem } from './types'
 
 const AT = '2026-01-01T00:00:00.000Z'

@@ -14,7 +14,7 @@ const CHECK_ICON = (
 )
 
 // A sheet of paper lifting off another: the default face of a copy button.
-export const CLIPBOARD_ICON = (
+const CLIPBOARD_ICON = (
   <>
     <rect
       x="9"
