@@ -160,7 +160,17 @@ usually stronger evidence than the log line a plan asked someone to watch for.
 
 The convention is `probe/<name>.mjs`, run as `node probe/<name>.mjs`.
 
-The one server log a task can read is `data/logs/slow.log`: every API request
+To tell whether a server edit is live, read `data/logs/api-watch.log`. Your edit
+is live once an `api process started` line appears after your last save, no
+`api exited` line follows it, and the API answers. `api not restarted` means the
+edit was refused; the line gives the error and says whether the old code is still
+serving or the API is down.
+A crash while the server boots shows here only as an exit, and its error goes to
+the dev terminal, so ask the user for it. The log covers the files that reload
+the server: non-test `.ts` files under `server/` and `shared/`, and the project
+list.
+
+Slowness is recorded in `data/logs/slow.log`: every API request
 slower than 3s (including one still hanging, or abandoned by its client) and
 every event-loop stall over 1s, timestamped. It is empty while all is well, so
 when the UI hung or timed out, check it first — no line for that moment means
