@@ -5,6 +5,7 @@ import path from 'node:path'
 import { API_SOURCE_DIRS, createApiSupervisor } from './api-supervisor.mjs'
 
 type FakeChild = EventEmitter & {
+  pid: number
   kill: (sig?: string) => void
   signals: string[]
   exit: (code?: number, signal?: string | null) => void
@@ -37,6 +38,7 @@ function makeHarness() {
   const spawned: FakeChild[] = []
   const spawn = (): FakeChild => {
     const child = new EventEmitter() as FakeChild
+    child.pid = spawned.length + 1
     child.signals = []
     child.kill = (sig = 'SIGTERM') => {
       child.signals.push(sig)
@@ -191,6 +193,31 @@ describe('api supervisor', () => {
     await advance(10_000) // the cancelled respawn never fires
     expect(checks).toHaveLength(0)
     expect(spawned).toHaveLength(2)
+  })
+
+  it('logs each check with how long it took, and each server started', async () => {
+    const { sup, spawned, settleCheck, advance, logs } = await running()
+    expect(logs).toEqual(['import check passed in 0ms', 'api process started (pid 1)'])
+    logs.length = 0
+    sup.change()
+    sup.change()
+    await advance(1_000)
+    await settleCheck(fail)
+    expect(logs).toEqual(['import check discarded after 1000ms: a newer edit arrived'])
+    await advance(200)
+    await settleCheck(pass)
+    expect(logs.at(-1)).toBe('import check passed in 200ms')
+    spawned[0].exit(0)
+    await flush()
+    expect(logs.at(-1)).toBe('api process started (pid 2)')
+  })
+
+  it('says the API is down when an edit is refused with no server running', async () => {
+    const { sup, spawned, settleCheck, logs } = await running()
+    spawned[0].exit(1)
+    sup.change()
+    await settleCheck(fail)
+    expect(logs.at(-1)).toContain('the API is DOWN')
   })
 
   it('resolves shutdown once the server has exited, spawning nothing more', async () => {

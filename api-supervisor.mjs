@@ -53,6 +53,7 @@ export function createApiSupervisor({
   function spawnChild() {
     const startedAt = now()
     const child = spawn()
+    log(`api process started (pid ${child.pid})`)
     child.on('exit', (code, signal) => {
       const settle = stopping.get(child)
       if (settle) {
@@ -69,7 +70,7 @@ export function createApiSupervisor({
         crashes >= crashLoopThreshold
           ? `api CRASH LOOP: exited within ${crashWindowMs}ms of startup ${crashes} ` +
               `times in a row (${describeExit(code, signal)}); the API is DOWN. ` +
-              `Fix the error logged above; retrying in ${delay}ms.`
+              `Fix the error in the dev terminal; retrying in ${delay}ms.`
           : `api exited (${describeExit(code, signal)}); restarting in ${delay}ms`,
       )
       respawnTimer = setTimer(() => {
@@ -98,16 +99,23 @@ export function createApiSupervisor({
     inCycle = true
     dirty = false
     try {
+      const checkedAt = now()
       const result = await preflight()
+      const took = `${now() - checkedAt}ms`
+      if (shuttingDown) return
       // The finally checks the newer edit before anything is stopped.
-      if (shuttingDown || dirty) return
+      if (dirty) {
+        log(`import check discarded after ${took}: a newer edit arrived`)
+        return
+      }
       if (!result.ok) {
         log(
-          `api not restarted: the server does not import${current ? '; the running one keeps serving' : ''}.\n` +
-            `${result.error}\nThe next server edit retries.`,
+          `api not restarted: the server does not import; ${current ? 'the running one keeps serving' : 'the API is DOWN'} ` +
+            `(checked in ${took}).\n${result.error}\nThe next server edit retries.`,
         )
         return
       }
+      log(`import check passed in ${took}`)
       clearTimer(respawnTimer)
       respawnTimer = null
       const old = current
