@@ -196,4 +196,9 @@ concurrently(
     },
   ],
   { killOthersOn: ['failure', 'success'] },
-).result.catch(() => process.exit(1))
+).result.then(
+  // Exit explicitly, since the config watcher and its timers above can keep this
+  // process alive.
+  () => process.exit(0),
+  () => process.exit(1),
+)
