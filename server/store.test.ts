@@ -18,6 +18,7 @@ import {
   mutateTask,
   observeWrites,
   withMutationLock,
+  drainMutationLocks,
 } from './store'
 
 type Rec = {
@@ -381,5 +382,46 @@ describe('mutateTask', () => {
     release()
     await Promise.all([first, second])
     expect(order).toEqual(['first-start', 'first-end', 'second'])
+  })
+})
+
+describe('drainMutationLocks', () => {
+  it('waits for in-flight, chained, and mid-drain locks to settle, including rejections', async () => {
+    await drainMutationLocks()
+
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const settled: string[] = []
+    let midDrain: Promise<void> | undefined
+    const first = withMutationLock('drain-a', async () => {
+      await held
+      midDrain = withMutationLock('drain-b', async () => {
+        await new Promise((r) => setImmediate(r))
+        settled.push('mid-drain')
+      })
+      settled.push('first')
+      throw new Error('boom')
+    }).catch(() => {})
+    const second = withMutationLock('drain-a', async () => {
+      settled.push('second')
+    })
+
+    let drained = false
+    const draining = drainMutationLocks().then(() => {
+      drained = true
+    })
+    try {
+      await new Promise((r) => setImmediate(r))
+      expect(drained).toBe(false)
+    } finally {
+      release()
+    }
+
+    await draining
+    expect(drained).toBe(true)
+    expect(settled).toEqual(['first', 'second', 'mid-drain'])
+    await Promise.all([first, second, midDrain])
   })
 })

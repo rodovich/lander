@@ -30,7 +30,7 @@ import {
   watcherRefusal,
 } from './watchers'
 import type { TelemetryItem } from './protocol'
-import { newestFirst, withMutationLock } from './store'
+import { drainMutationLocks, newestFirst, withMutationLock } from './store'
 import type { Project } from './projects'
 import { conversationText } from '../shared/conversationText'
 import { readStamps, readThroughOf } from '../shared/readMarker'
@@ -2055,8 +2055,10 @@ if (process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true') {
     const force = setTimeout(() => process.exit(0), 3_000)
     force.unref()
     server.close(() => {
-      clearTimeout(force)
-      process.exit(0)
+      void drainMutationLocks().finally(() => {
+        clearTimeout(force)
+        process.exit(0)
+      })
     })
     // After server.close(), so the listener is already shut. Without this the
     // callback above never fires at all — the daemon's upgraded socket holds the

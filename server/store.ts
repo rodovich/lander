@@ -216,6 +216,10 @@ export function withMutationLock<T>(
   return run
 }
 
+export async function drainMutationLocks(): Promise<void> {
+  while (chains.size > 0) await Promise.allSettled([...chains.values()])
+}
+
 // Read-modify-write a JSON file that may not exist yet, so a record whose absence
 // is its initial state (the hook approval store) gets the same atomicity as a
 // task without a create-then-mutate dance that two callers could race. Returns
