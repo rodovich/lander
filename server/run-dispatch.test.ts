@@ -468,6 +468,73 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
     expect(rideOf(await readRaw(id))).not.toHaveProperty('waiting')
   })
 
+  it('coalesces a burst of streaming run events before committing', async () => {
+    const id = 'coalesced-burst'
+    await seed(id, { status: 'riding' })
+    expect(
+      (await post(`/api/${slug}/tasks/${id}/messages`, { message: 'go' })).status,
+    ).toBe(200)
+    await waitFor(() => startRuns(id).length === 1)
+    const runId = startRuns(id)[0].runId!
+    await waitForRaw(id, (r) => r.runId === runId)
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let writes: Raw[]
+    try {
+      ;({ writes } = await writesDuring(id, async () => {
+        for (const msg of [
+          { type: 'session', sessionId: 'sess-burst' },
+          { type: 'turn-context', context: 'ctx-burst' },
+          {
+            type: 'state-patch',
+            ops: [{ op: 'set', path: ['phase'], value: 'streaming' }],
+            rev: 1,
+          },
+          {
+            type: 'update',
+            seq: 1,
+            steps: [{ kind: 'text', text: 'first', createdAt: AT }],
+            usageChanged: false,
+          },
+          {
+            type: 'update',
+            seq: 2,
+            steps: [{ kind: 'text', text: 'second', createdAt: AT }],
+            finalText: 'second',
+            usageChanged: false,
+          },
+          {
+            type: 'update',
+            seq: 3,
+            steps: [{ kind: 'text', text: 'third', createdAt: AT }],
+            finalText: 'third',
+            usageChanged: false,
+          },
+          { type: 'done', exitCode: 0, interrupted: false, stderr: '' },
+        ])
+          ws.send(JSON.stringify({ ...msg, runId }))
+
+        const deadline = Date.now() + 10_000
+        while ((await readRaw(id)).runId && Date.now() < deadline)
+          await new Promise((r) => setImmediate(r))
+      }))
+    } finally {
+      vi.useRealTimers()
+    }
+
+    expect(writes.filter((w) => w.runId === runId)).toEqual([])
+    expect(writes.length).toBeGreaterThanOrEqual(1)
+    expect(writes[0].flowState).toMatchObject({
+      sessionId: 'sess-burst',
+      turnContext: 'ctx-burst',
+      phase: 'streaming',
+    })
+    const flowTexts = ((writes[0].items as Raw[]) ?? [])
+      .filter((i) => i.kind === 'message' && i.role === 'flow')
+      .map((i) => i.text)
+    expect(flowTexts).toEqual(['first', 'second', 'third'])
+  })
+
   // The human answering supersedes the time they or the task scheduled; an await
   // is a real dependency on sibling tasks that no message cancels.
   it('a human message clears a scheduled time, keeps the await, and says both', async () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   mkdtemp,
   rm,
@@ -16,6 +16,8 @@ import {
   retainedProjection,
   writeTask,
   mutateTask,
+  queueMutation,
+  discardPendingMutations,
   observeWrites,
   withMutationLock,
   drainMutationLocks,
@@ -40,6 +42,7 @@ beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'lander-store-'))
 })
 afterEach(async () => {
+  await drainMutationLocks()
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -423,5 +426,93 @@ describe('drainMutationLocks', () => {
     expect(drained).toBe(true)
     expect(settled).toEqual(['first', 'second', 'mid-drain'])
     await Promise.all([first, second, midDrain])
+  })
+})
+
+describe('queueMutation', () => {
+  const queuedKeys = new Set<string>()
+  const queue = (id: string, fn: (t: Rec) => void, delayMs = 200) => {
+    queuedKeys.add(id)
+    queueMutation<Rec>(file(id), fn, { key: id, delayMs })
+  }
+  const watchWrites = (id: string) => {
+    const target = file(id)
+    let count = 0
+    let onWrite: (() => void) | null = null
+    const stop = observeWrites((written) => {
+      if (written !== target) return
+      count++
+      onWrite?.()
+      onWrite = null
+    })
+    return {
+      get count() {
+        return count
+      },
+      nextWrite: () => new Promise<void>((resolve) => { onWrite = resolve }),
+      stop,
+    }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+  afterEach(async () => {
+    for (const k of queuedKeys) discardPendingMutations(k)
+    queuedKeys.clear()
+    vi.useRealTimers()
+    await drainMutationLocks()
+  })
+
+  it('coalesces queued mutations into one disk write on a fixed window from the first op', async () => {
+    await writeTask(file('q'), rec({ id: 'q', title: '', n: 0 }))
+    const log = watchWrites('q')
+    try {
+      queue('q', (t) => { t.title += 'a' })
+      vi.advanceTimersByTime(100)
+      queue('q', (t) => { t.title += 'b' })
+      queue('q', (t) => { t.n = 2 })
+      expect(log.count).toBe(0)
+
+      const flushed = log.nextWrite()
+      vi.advanceTimersByTime(100)
+      await flushed
+      expect(log.count).toBe(1)
+      expect(await readTask<Rec>(dir, 'q')).toMatchObject({ title: 'ab', n: 2 })
+    } finally {
+      log.stop()
+    }
+  })
+
+  it('drains queued mutations ahead of an immediate mutateTask in one write', async () => {
+    await writeTask(file('q'), rec({ id: 'q', title: '' }))
+    const log = watchWrites('q')
+    try {
+      queue('q', (t) => { t.title += 'a' })
+      queue('q', (t) => { t.title += 'b' })
+      await mutateTask<Rec>(file('q'), (t) => { t.title += 'c' }, { key: 'q' })
+      expect(log.count).toBe(1)
+      expect((await readTask<Rec>(dir, 'q'))?.title).toBe('abc')
+
+      vi.advanceTimersByTime(500)
+      await drainMutationLocks()
+      expect(log.count).toBe(1)
+    } finally {
+      log.stop()
+    }
+  })
+
+  it('flushes queued mutations on drainMutationLocks and drops them on discardPendingMutations', async () => {
+    await writeTask(file('q1'), rec({ id: 'q1', n: 0 }))
+    await writeTask(file('q2'), rec({ id: 'q2', n: 0 }))
+    queue('q1', (t) => { t.n = 5 }, 60_000)
+    queue('q2', (t) => { t.n = 9 })
+    discardPendingMutations('q2')
+
+    await drainMutationLocks()
+    expect((await readTask<Rec>(dir, 'q1'))?.n).toBe(5)
+    vi.advanceTimersByTime(500)
+    await drainMutationLocks()
+    expect((await readTask<Rec>(dir, 'q2'))?.n).toBe(0)
   })
 })

@@ -221,17 +221,17 @@ export async function drained(id: string, ms = 2000): Promise<string> {
 // the same record, so which write is the route's is not something the caller can
 // count off. Assert over the sequence (`toContainEqual`) — that a value was
 // committed at all is the claim, and only this request could have committed it.
-export async function writesDuring(
+export async function writesDuring<T = Response>(
   id: string,
-  request: () => Promise<Response>,
-): Promise<{ res: Response; writes: Record<string, unknown>[] }> {
+  action: () => Promise<T>,
+): Promise<{ res: T; writes: Record<string, unknown>[] }> {
   const file = path.join(tasksDir, `${id}.json`)
   const writes: Record<string, unknown>[] = []
   const stop = observeWrites((written, value) => {
-    if (written === file) writes.push(value as Record<string, unknown>)
+    if (written === file) writes.push(structuredClone(value as Record<string, unknown>))
   })
   try {
-    const res = await request()
+    const res = await action()
     if (!writes.length) throw new Error(`nothing wrote ${id} while the request ran`)
     return { res, writes }
   } finally {

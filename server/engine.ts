@@ -85,8 +85,10 @@ import {
   port,
 } from './config'
 import {
+  discardPendingTaskMutations,
   mutateTask,
   mutateTaskInPools,
+  queueTaskMutation,
   readTask,
   readTasks,
   writeTask,
@@ -378,6 +380,11 @@ const PLATFORM_KILL_PROMPT_RESTART =
 const PLATFORM_KILL_PROMPT_DAEMON_LOST =
   'This ride was killed when the daemon running it stopped while work was in flight.'
 
+// Window for coalescing non-terminal streaming updates before rewriting the
+// task file; short relative to the UI's 2s poll, and drained immediately by
+// terminal events or concurrent task mutations.
+const RUN_SAVE_COALESCE_MS = 500
+
 // Drain the per-run channel the WS handler feeds (update/done/crashed) and fold
 // each event onto the task with the applyUpdate/applyDone consumer. The daemon
 // did the reduction and the cross-line usage accumulation, so an `update` maps
@@ -410,12 +417,14 @@ async function reduceRunWs(
   // race where the channel opens after the daemon connected); if it connects
   // later, the connection handler resumes us. Both are seq-deduped below.
   if (resume) requestResume(runId)
+  const queueRun = (fn: (t: Task) => void) =>
+    queueTaskMutation(file, fn, RUN_SAVE_COALESCE_MS)
   // A write to the provider thread, which a relaunch may have sealed out from
   // under this run (see sealForRelaunch).
-  const mutateThread = (fn: (t: Task) => void) =>
-    mutateTask(file, (t) => {
+  const queueThread = (fn: (t: Task) => void) =>
+    queueRun((t) => {
       if (!isSealedRun(t, runId)) fn(t)
-    }).catch(() => {})
+    })
   try {
     while (true) {
       const ev = await channel.next()
@@ -454,7 +463,7 @@ async function reduceRunWs(
         // The daemon reported (or re-announced) this task's provider session id.
         // Persist it once so every later turn resumes the same session. Idempotent:
         // a replayed announcement after a reconnect finds it already set.
-        await mutateThread((t) => {
+        queueThread((t) => {
           if (!taskSessionId(t)) setTaskSessionId(t, ev.msg.sessionId)
         })
         continue
@@ -462,9 +471,9 @@ async function reduceRunWs(
       if (ev.kind === 'checkout') {
         // A replay comes ahead of the replayed done, whose report, if it has
         // one, then wins.
-        await mutateTask(file, (t) => {
+        queueRun((t) => {
           t.checkout = ev.msg.checkout
-        }).catch(() => {})
+        })
         continue
       }
       if (ev.kind === 'waiting') {
@@ -480,14 +489,14 @@ async function reduceRunWs(
         // The daemon appended a fresh dynamic context block to this turn's
         // prompt; record it as the baseline the next turn's block is compared
         // against. Idempotent: a resume-from replay re-sends the same block.
-        await mutateThread((t) => setTaskTurnContext(t, ev.msg.context))
+        queueThread((t) => setTaskTurnContext(t, ev.msg.context))
         continue
       }
       if (ev.kind === 'state-patch') {
         // The rev guard makes a replay idempotent within one session. A seal
-        // clears the rev it compares against, so it is mutateThread that keeps a
+        // clears the rev it compares against, so it is queueThread that keeps a
         // sealed run's patches out.
-        await mutateThread((t) => applyStatePatch(t, ev.msg.ops, ev.msg.rev))
+        queueThread((t) => applyStatePatch(t, ev.msg.ops, ev.msg.rev))
         continue
       }
       if (ev.kind === 'update') {
@@ -498,9 +507,9 @@ async function reduceRunWs(
         // The daemon owns usage refresh (it has its own rate-limit trigger); we
         // only keep the reset time to carry onto applyDone's retry stash.
         if (u.rateLimitResetsAt) rateLimitResetsAt = u.rateLimitResetsAt
-        await mutateTask(file, (t) => {
+        queueRun((t) => {
           applyUpdate(t, { ...u, cursor: u.seq })
-        }).catch(() => {})
+        })
       }
       if (ev.kind === 'done') {
         const at = new Date().toISOString()
@@ -523,6 +532,7 @@ async function reduceRunWs(
       }
     }
   } finally {
+    discardPendingTaskMutations(file)
     closeRunChannel(runId)
   }
 }

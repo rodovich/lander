@@ -178,6 +178,61 @@ export async function writeTask<T>(file: string, task: T): Promise<void> {
 // read→modify→write atomic with respect to every other writer under that key.
 const chains = new Map<string, Promise<unknown>>()
 
+type PendingBatch = {
+  file: string
+  ops: ((record: unknown) => void)[]
+  timer: ReturnType<typeof setTimeout> | null
+}
+const pending = new Map<string, PendingBatch>()
+
+function takePending(key: string): ((record: unknown) => void)[] {
+  const batch = pending.get(key)
+  if (!batch) return []
+  if (batch.timer) clearTimeout(batch.timer)
+  pending.delete(key)
+  return batch.ops
+}
+
+function flushPending(key: string): Promise<void> {
+  return withMutationLock(key, async () => {
+    const batch = pending.get(key)
+    if (!batch) return
+    const ops = takePending(key)
+    const record = JSON.parse(await readFile(batch.file, 'utf8'))
+    for (const op of ops) op(record)
+    await writeTask(batch.file, record)
+  })
+}
+
+// Buffer high-frequency mutations to commit together after `delayMs` from the
+// first queued op (fixed window, not sliding, so steady streaming still flushes).
+// Any immediate mutateTask on the same key drains these first into the same write.
+export function queueMutation<T>(
+  file: string,
+  fn: (record: T) => void,
+  opts: { key: string; delayMs: number },
+): void {
+  let batch = pending.get(opts.key)
+  if (!batch) {
+    batch = { file, ops: [], timer: null }
+    pending.set(opts.key, batch)
+  }
+  batch.ops.push(fn as (record: unknown) => void)
+  if (!batch.timer) {
+    batch.timer = setTimeout(() => {
+      batch.timer = null
+      void flushPending(opts.key).catch((error) => {
+        if (!isMissing(error)) console.error('queued task mutation failed:', error)
+      })
+    }, opts.delayMs)
+    batch.timer.unref?.()
+  }
+}
+
+export function discardPendingMutations(key: string): void {
+  takePending(key)
+}
+
 // Read-modify-write a record under a single fresh read, so a streaming update
 // never clobbers a concurrent edit to another field made via the HTTP endpoints
 // while a turn is running. Throws if the file is missing/invalid (callers that
@@ -186,12 +241,34 @@ const chains = new Map<string, Promise<unknown>>()
 // read before either writes and the second would lose the first writer's
 // update. We serialize them per key: each call runs only after the prior
 // mutation under the same key has settled, then reads fresh.
-export function mutateTask<T>(
+export async function mutateTask<T>(
   file: string,
   fn: (task: T) => void,
   opts: { key: string; afterCommit?: (task: T) => void },
 ): Promise<void> {
-  return withMutationLock(opts.key, () => applyMutation<T>(file, fn, opts.afterCommit))
+  await mutateRecord(
+    opts.key,
+    async () => ({ file, record: JSON.parse(await readFile(file, 'utf8')) as T }),
+    fn,
+    opts,
+  )
+}
+
+export function mutateRecord<T>(
+  key: string,
+  load: () => Promise<{ file: string; record: T } | null>,
+  fn: (record: T) => void,
+  opts?: { afterCommit?: (record: T) => void },
+): Promise<T | null> {
+  return withMutationLock(key, async () => {
+    const loaded = await load()
+    if (!loaded) return null
+    for (const op of takePending(key)) op(loaded.record)
+    fn(loaded.record)
+    await writeTask(loaded.file, loaded.record)
+    opts?.afterCommit?.(loaded.record)
+    return loaded.record
+  })
 }
 
 export function withMutationLock<T>(
@@ -217,7 +294,16 @@ export function withMutationLock<T>(
 }
 
 export async function drainMutationLocks(): Promise<void> {
-  while (chains.size > 0) await Promise.allSettled([...chains.values()])
+  while (pending.size > 0 || chains.size > 0) {
+    for (const [key, batch] of [...pending]) {
+      if (batch.timer) {
+        clearTimeout(batch.timer)
+        batch.timer = null
+      }
+      void flushPending(key).catch(() => {})
+    }
+    await Promise.allSettled([...chains.values()])
+  }
 }
 
 // Read-modify-write a JSON file that may not exist yet, so a record whose absence
@@ -253,15 +339,4 @@ async function applyJsonMutation<T>(
   await mkdir(path.dirname(file), { recursive: true })
   await writeTask(file, value)
   return value
-}
-
-async function applyMutation<T>(
-  file: string,
-  fn: (task: T) => void,
-  afterCommit?: (task: T) => void,
-): Promise<void> {
-  const task = JSON.parse(await readFile(file, 'utf8')) as T
-  fn(task)
-  await writeTask(file, task)
-  afterCommit?.(task)
 }

@@ -5,8 +5,10 @@ import {
   readTask as readTaskStore,
   writeTask as writeTaskStore,
   mutateTask as mutateTaskStore,
+  mutateRecord,
+  queueMutation as queueMutationStore,
+  discardPendingMutations,
   observeWrites,
-  withMutationLock,
 } from './store'
 import type { Project } from './projects'
 import { PROJECTS } from './config'
@@ -31,22 +33,37 @@ export const readListed = retainedProjection((record, id) => {
 })
 export const readTask = (dataDir: string, id: string) => readTaskStore<Task>(dataDir, id)
 export const writeTask = (file: string, task: Task) => writeTaskStore(file, task)
-const taskLocation = (file: string) => {
+const taskKeyForFile = (file: string) => {
   const dir = path.dirname(file)
   const project = PROJECTS.find((p) => dir === p.dataDir || dir === p.archiveDir)
-  return project ? { project, id: path.basename(file, '.json') } : null
+  return project ? taskKey(project.slug, path.basename(file, '.json')) : null
 }
 export const mutateTask = (
   file: string,
   fn: (task: Task) => void,
   afterCommit?: (task: Task) => void,
 ) => {
-  const loc = taskLocation(file)
-  if (!loc) return Promise.reject(new Error(`not a task file in any project: ${file}`))
+  const key = taskKeyForFile(file)
+  if (!key) return Promise.reject(new Error(`not a task file in any project: ${file}`))
   return mutateTaskStore(file, fn, {
-    key: taskKey(loc.project.slug, loc.id),
+    key,
     ...(afterCommit ? { afterCommit } : {}),
   })
+}
+
+export const queueTaskMutation = (
+  file: string,
+  fn: (task: Task) => void,
+  delayMs: number,
+) => {
+  const key = taskKeyForFile(file)
+  if (!key) throw new Error(`not a task file in any project: ${file}`)
+  queueMutationStore(file, fn, { key, delayMs })
+}
+
+export const discardPendingTaskMutations = (file: string) => {
+  const key = taskKeyForFile(file)
+  if (key) discardPendingMutations(key)
 }
 
 export async function mutateTaskInPools(
@@ -54,20 +71,25 @@ export async function mutateTaskInPools(
   id: string,
   fn: (task: Task) => void,
 ): Promise<Task | null> {
-  return withMutationLock(taskKey(project.slug, id), async () => {
-    const active = await readTask(project.dataDir, id)
-    const archived = await readTask(project.archiveDir, id)
-    if (active && archived)
-      throw new Error(`task exists in both active and archive pools: ${id}`)
-    const task = active ?? archived
-    if (!task) return null
-    fn(task)
-    await writeTask(
-      path.join(active ? project.dataDir : project.archiveDir, `${id}.json`),
-      task,
-    )
-    return { ...task, ...(archived ? { archived: true } : {}) }
-  })
+  let isArchived = false
+  const updated = await mutateRecord<Task>(
+    taskKey(project.slug, id),
+    async () => {
+      const active = await readTask(project.dataDir, id)
+      const archived = await readTask(project.archiveDir, id)
+      if (active && archived)
+        throw new Error(`task exists in both active and archive pools: ${id}`)
+      const record = active ?? archived
+      if (!record) return null
+      isArchived = !!archived
+      return {
+        file: path.join(active ? project.dataDir : project.archiveDir, `${id}.json`),
+        record,
+      }
+    },
+    fn,
+  )
+  return updated ? { ...updated, ...(isArchived ? { archived: true } : {}) } : null
 }
 
 export const taskLinkIndex = new TaskLinkIndex(PROJECTS)
