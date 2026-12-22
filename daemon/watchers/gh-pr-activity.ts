@@ -1,3 +1,4 @@
+import { parseSince } from './args'
 import { getJson, iso, parsePr, timeline, viewer as viewerOf, type Login, type TimelineEvent } from './github'
 import { PermanentWatcherError, type BundledWatcher } from './types'
 
@@ -96,8 +97,7 @@ const ghPrActivity: BundledWatcher = {
     const { repo, number } = parsePr(args.pr)
     if (args.from && args.from !== 'author' && args.from !== 'others')
       throw new PermanentWatcherError('from must be "author" or "others"')
-    if (args.since && Number.isNaN(Date.parse(args.since)))
-      throw new PermanentWatcherError(`since must be a date and time, not "${args.since}"`)
+    const since = parseSince(args.since)
     const prev = prevState as State | undefined
     const read = `Read it with \`gh pr view ${number} --repo ${repo} --comments\` and \`gh pr diff ${number} --repo ${repo}\`.`
 
@@ -110,7 +110,7 @@ const ghPrActivity: BundledWatcher = {
       who.type !== 'Bot' &&
       who.login !== viewer &&
       (from === 'others' || who.login === pr.user.login)
-    const start = iso(args.since ?? new Date().toISOString())
+    const start = since ?? new Date().toISOString()
     const seen = new Set(prev?.seen ?? all.filter((a) => a.at <= start).map((a) => a.id))
     const fresh = all.filter((a) => !seen.has(a.id) && (a.immediate || counts(a.who)))
     const pushed =

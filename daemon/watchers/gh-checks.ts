@@ -1,3 +1,4 @@
+import { parseFlag } from './args'
 import { getJson, parsePr, parseRepo } from './github'
 import { PermanentWatcherError, type BundledWatcher, type WatcherCtx } from './types'
 
@@ -80,8 +81,7 @@ const ghChecks: BundledWatcher = {
   },
   async run(ctx, args, prevState) {
     const { repo, pr, sha: fixed } = target(args)
-    if (args['fail-fast'] && args['fail-fast'] !== 'true')
-      throw new PermanentWatcherError('fail-fast must be "true" when given')
+    const failFast = parseFlag(args['fail-fast'], 'fail-fast')
     const prev = prevState as State | undefined
     const sha =
       fixed ??
@@ -105,7 +105,7 @@ const ghChecks: BundledWatcher = {
         : { fired: false, state }
     const failed = all.filter((c) => c.failed)
     const pending = all.filter((c) => !c.done)
-    if (pending.length && !(failed.length && args['fail-fast'] === 'true'))
+    if (pending.length && !(failed.length && failFast))
       return { fired: false, state }
     // CI systems register their checks at different times, so nothing pending
     // doesn't yet mean nothing more is coming. A pass waits for one run to find

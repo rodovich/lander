@@ -6,12 +6,13 @@
 
 import type { WatcherMeta, WatcherOutcome } from '../../server/protocol'
 import ghChecks from './gh-checks'
+import ghIssues from './gh-issues'
 import ghPrActivity from './gh-pr-activity'
 import ghReviewRequests from './gh-review-requests'
 import { createGitHub } from './github'
 import { PermanentWatcherError, type BundledWatcher, type WatcherCtx } from './types'
 
-const BUNDLED: BundledWatcher[] = [ghChecks, ghPrActivity, ghReviewRequests]
+const BUNDLED: BundledWatcher[] = [ghChecks, ghIssues, ghPrActivity, ghReviewRequests]
 
 const github = createGitHub()
 

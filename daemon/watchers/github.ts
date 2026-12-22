@@ -54,20 +54,32 @@ export async function viewer(ctx: GitHubCtx): Promise<string> {
   return (await getJson<Login>(ctx, '/user')).login
 }
 
-export async function timeline(
+export const PAGE_SIZE = 100
+
+export async function paginate<T>(
+  ctx: GitHubCtx,
+  pathForPage: (page: number) => string,
+  opts: { maxPages?: number; stop?: (batch: T[]) => boolean } = {},
+): Promise<T[]> {
+  const items: T[] = []
+  const limit = opts.maxPages ?? Infinity
+  for (let page = 1; page <= limit; page++) {
+    const batch = await getJson<T[]>(ctx, pathForPage(page))
+    items.push(...batch)
+    if (batch.length < PAGE_SIZE || opts.stop?.(batch)) break
+  }
+  return items
+}
+
+export function timeline(
   ctx: GitHubCtx,
   repo: string,
   number: number,
 ): Promise<TimelineEvent[]> {
-  const events: TimelineEvent[] = []
-  for (let page = 1; ; page++) {
-    const batch = await getJson<TimelineEvent[]>(
-      ctx,
-      `/repos/${repo}/issues/${number}/timeline?per_page=100&page=${page}`,
-    )
-    events.push(...batch)
-    if (batch.length < 100) return events
-  }
+  return paginate<TimelineEvent>(
+    ctx,
+    (page) => `/repos/${repo}/issues/${number}/timeline?per_page=${PAGE_SIZE}&page=${page}`,
+  )
 }
 
 async function ghToken(): Promise<string> {
