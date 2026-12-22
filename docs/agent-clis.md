@@ -268,3 +268,9 @@ agy puts no time limit on a `run_command`, and streams nothing between the
 step's start and its end. While one is running, the flow reports it with
 `ctx.emit.commandRunning`, and the daemon's idle window stretches from 15
 minutes to an hour.
+
+A sub-agent launch arrives as a `subagent` step (a `tool` step until about
+1.5.5), which is done as soon as the sub-agent is running. agy streams nothing of
+what the sub-agent does and doesn't say when it finishes, so the longer idle
+window then holds until agy exits. agy's file tools stream the path they touch
+but not the content, so an edit's row has no diff.

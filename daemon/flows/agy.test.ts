@@ -78,6 +78,8 @@ const patches = (events: Awaited<ReturnType<typeof driveFlow>>['events']) =>
   events.flatMap((e) => e.kind === 'state-patch' ? e.ops : [])
 const steps = (events: Awaited<ReturnType<typeof driveFlow>>['events']) =>
   events.flatMap((e) => e.kind === 'update' ? e.steps ?? [] : [])
+const commandRunning = (events: Awaited<ReturnType<typeof driveFlow>>['events']) =>
+  events.flatMap((e) => e.kind === 'command-running' ? [e.running] : [])
 
 it('registers an executable driver and its capabilities', () => {
   expect(announcedFlows()).toContainEqual({ scope: 'bundled', meta })
@@ -330,9 +332,54 @@ it('reports a command running from its start until the last one ends', async () 
     result(),
   ]])
   const driven = await driveFlow(g, flow())
-  expect(
-    driven.events.flatMap((e) => e.kind === 'command-running' ? [e.running] : []),
-  ).toEqual([true, false, true, false])
+  expect(commandRunning(driven.events)).toEqual([true, false, true, false])
+})
+
+// agy 1.6.2's step for a subagent launch: done once the subagent is running.
+const subagentStep = (step_index: number, state: 'ACTIVE' | 'DONE' = 'DONE') =>
+  event('step_update', {
+    step_index, step_type: 'subagent', state, tool_name: 'invoke_subagent',
+    subagent_info: { subagents: [{
+      type_name: 'research', role: 'Marker Reporter', initial_prompt: 'Reply WORKER_MARKER.',
+      ...(state === 'DONE' ? { conversation_id: 'sub-conv' } : {}),
+    }] },
+  })
+
+it('shows a subagent launch, and lets the run go quiet from then until agy exits', async () => {
+  const g = fixture([[
+    init('conv-sub'),
+    subagentStep(2, 'ACTIVE'),
+    subagentStep(2),
+    toolStep(4, 'run_command', { CommandLine: 'git status' }, { state: 'ACTIVE' }),
+    toolStep(4, 'run_command'),
+    response(5, 'Done'),
+    result(),
+  ]])
+  const driven = await driveFlow(g, flow())
+  const items = applyEvents(goldenInput(g).start, driven.events).items as { kind: string }[]
+  expect(items.filter((it) => it.kind === 'tool')[0]).toMatchObject({
+    name: 'invoke_subagent',
+    input: 'research: Marker Reporter',
+    inputFull: 'research: Marker Reporter\n\nReply WORKER_MARKER.',
+    status: 'ok',
+    output: 'Started',
+  })
+  expect(commandRunning(driven.events)).toEqual([true, false])
+})
+
+it('reads the path of agy 1.6 file tools into the row and its permission rule', async () => {
+  const driven = await driveFlow(fixture([[
+    toolStep(1, 'read_file', { Path: '/repo/a.ts', StartLine: 1 }),
+    toolStep(2, 'write_file', { Path: '/repo/b.ts' }),
+    toolStep(3, 'edit_file', { Path: '/repo/c.ts' }),
+    result(),
+  ]]), flow())
+  const uses = steps(driven.events).filter((s) => s.kind === 'tool_use')
+  expect(uses.map((s) => [s.tool, s.input, s.rule])).toEqual([
+    ['read_file', '/repo/a.ts', 'read_file(/repo/a.ts)'],
+    ['write_file', '/repo/b.ts', 'write_file(/repo/b.ts)'],
+    ['edit_file', '/repo/c.ts', 'write_file(/repo/c.ts)'],
+  ])
 })
 
 it('formats tool inputs, permission rules, file-edit diffs, subagent summaries, and truncated outputs', async () => {
@@ -816,7 +863,7 @@ async function driveSubagentRefusal({
   callsAt,
   log,
   deniedActions = [{ action: 'command', display_name: 'Bash' }],
-  extraSteps = [],
+  extraSteps = [subagentStep(2)],
 }: {
   callsAt: Date
   log: string
@@ -826,7 +873,6 @@ async function driveSubagentRefusal({
   vi.setSystemTime(callsAt)
   const g = fixture([[
     init('conv-s'),
-    toolStep(2, 'invoke_subagent', { Subagents: [{ TypeName: 'self', Role: 'Probe Runner' }] }),
     ...extraSteps,
     result({ response: 'Done', denied_actions: deniedActions }),
   ]])
@@ -852,12 +898,16 @@ it('prompts the agent again for a subagent\'s refusal only when it made no call 
     const log = refusalLine('sub-conv', 2, refusedAt)
     const extraSteps = [toolStep(3, 'manage_subagents', { Action: 'list' })]
 
-    const carriedOn = await driveSubagentRefusal({ callsAt: new Date(refusedAt.getTime() + 1000), log, extraSteps })
-    expect(carriedOn.spawns).toHaveLength(1)
-    expect(carriedOn.kinds).not.toContain('reprompt')
-    expect(carriedOn.notices).toEqual([])
-    expect(carriedOn.unknownBlocked).toBe(1)
-    expect(blockedRequests(carriedOn.items)).toEqual([])
+    for (const calls of [extraSteps, [subagentStep(3)]]) {
+      const carriedOn = await driveSubagentRefusal({
+        callsAt: new Date(refusedAt.getTime() + 1000), log, extraSteps: calls,
+      })
+      expect(carriedOn.spawns).toHaveLength(1)
+      expect(carriedOn.kinds).not.toContain('reprompt')
+      expect(carriedOn.notices).toEqual([])
+      expect(carriedOn.unknownBlocked).toBe(1)
+      expect(blockedRequests(carriedOn.items)).toEqual([])
+    }
 
     const stopped = await driveSubagentRefusal({ callsAt: new Date(refusedAt.getTime() - 1000), log, extraSteps })
     expect(stopped.spawns).toHaveLength(2)

@@ -48,6 +48,7 @@ export const meta: FlowMeta = {
 type AgySubagent = {
   type_name?: string
   role?: string
+  initial_prompt?: string
 }
 
 type AgyEvent = {
@@ -154,6 +155,8 @@ function ensureAgyProjectRules(
 }
 
 const WRITE_FILE_TOOLS = new Set([
+  'write_file',
+  'edit_file',
   'write_to_file',
   'replace_file_content',
   'multi_replace_file_content',
@@ -162,6 +165,7 @@ const WRITE_FILE_TOOLS = new Set([
 ])
 
 const READ_FILE_TOOLS = new Set([
+  'read_file',
   'view_file',
   'list_dir',
   'grep_search',
@@ -241,7 +245,7 @@ function agyToolRule(
   if (WRITE_FILE_TOOLS.has(name)) {
     return rule(
       'write_file',
-      paramStr(params, 'TargetFile', 'AbsolutePath', 'NotebookPath'),
+      paramStr(params, 'Path', 'TargetFile', 'AbsolutePath', 'NotebookPath'),
     )
   }
   if (READ_FILE_TOOLS.has(name)) {
@@ -249,6 +253,7 @@ function agyToolRule(
       'read_file',
       paramStr(
         params,
+        'Path',
         'AbsolutePath',
         'DirectoryPath',
         'SearchPath',
@@ -303,7 +308,10 @@ function formatSubagents(
       (typeof s?.role === 'string' && s.role) ||
       (typeof p?.Role === 'string' && p.Role) ||
       ''
-    const prompt = typeof p?.Prompt === 'string' ? p.Prompt : ''
+    const prompt =
+      (typeof s?.initial_prompt === 'string' && s.initial_prompt) ||
+      (typeof p?.Prompt === 'string' && p.Prompt) ||
+      ''
     const head = type && role ? `${type}: ${role}` : type || role
     if (head) heads.push(head)
     const block = head && prompt ? `${head}\n\n${prompt}` : head || prompt
@@ -350,6 +358,7 @@ function formatToolCall(event: AgyEvent): {
   if (sub) return sub
   const primary = paramStr(
     params,
+    'Path',
     'AbsolutePath',
     'TargetFile',
     'DirectoryPath',
@@ -558,6 +567,9 @@ async function reduceAgy(
   // agy puts no time limit on a run_command and streams nothing between its
   // start and its end.
   const runningCommands = new Set<number>()
+  // Nor does it stream anything while the agent waits for a subagent. The
+  // stream doesn't say when one finishes, so once set this holds until agy exits.
+  let subagentStarted = false
   // Each agent_response step is one model call, and the tool steps after it are
   // the calls it made, so a response's step index marks one inference.
   const responseGroups = new Map<number, GroupHandle>()
@@ -671,7 +683,7 @@ async function reduceAgy(
           ctx.emit.meter({ usage: liveUsage })
         }
         if (event.text_delta || stepUsage) producedOutput = true
-      } else if (event.step_type === 'tool') {
+      } else if (event.step_type === 'tool' || event.step_type === 'subagent') {
         flushCheckpoint()
         flushText()
         producedOutput = true
@@ -691,18 +703,21 @@ async function reduceAgy(
           tools.set(event.step_index, entry)
         }
         lastToolAt = Date.now()
+        if (event.step_type === 'subagent') subagentStarted = true
         if (entry.name === 'run_command') {
           if (event.state === 'ACTIVE') runningCommands.add(event.step_index)
           else runningCommands.delete(event.step_index)
-          ctx.emit.commandRunning(runningCommands.size > 0)
         }
+        ctx.emit.commandRunning(subagentStarted || runningCommands.size > 0)
         if (event.state !== 'ACTIVE') {
           const command = entry.name === 'run_command' && info?.output !== undefined
             ? agyCommandResult(info.output)
             : undefined
           const rawOutput = command
             ? command.output || undefined
-            : info?.output ?? info?.error?.message
+            : info?.output ?? info?.error?.message ??
+              // The step is done once the subagent is running, not once it reports.
+              (event.step_type === 'subagent' && event.state === 'DONE' ? 'Started' : undefined)
           const isError = event.state === 'ERROR' || !!info?.error || !!command?.failed
           entry.denied = isError && isAgyDenial(info?.error?.message)
           entry.handle.result({

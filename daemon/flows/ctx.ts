@@ -217,8 +217,9 @@ export type CtxEmit = {
   // nothing with a known limit is pending. Unlike the batched outputs, it goes
   // out at once, and the server is told only whether there is a deadline.
   waiting(until: number | null): void
-  // Whether the agent has a command running that its CLI sets no time limit on,
-  // so the run may go quiet until it ends. Goes out at once, like `waiting`.
+  // Whether the run may go quiet for a long time: the agent has a command running
+  // that its CLI sets no time limit on, or a subagent that may still be working.
+  // Goes out at once, like `waiting`.
   commandRunning(running: boolean): void
   // The provider has recorded this turn's user message in its session, so a
   // retry after a failure should nudge the session rather than send the message
