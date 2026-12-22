@@ -195,6 +195,10 @@ export function closeRide(
   ride.outcome = outcome
 }
 
+export function lastRideEnd(task: { rides?: Ride[] }): string | undefined {
+  return task.rides?.filter((r) => r.endedAt).at(-1)?.endedAt
+}
+
 // One entry in the unified item log that replaces the parallel `messages[]`,
 // `events[]`, and `asks[]` arrays (see docs/conversation-model.md). A
 // discriminated union on `kind`; the common fields sit on every kind. Introduced

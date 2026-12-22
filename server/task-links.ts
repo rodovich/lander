@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { Project } from './projects'
 import { retainedProjection } from './store'
-import { publicTaskStatus, type Ride } from './tasks'
+import { lastRideEnd, publicTaskStatus, type Ride } from './tasks'
 import { TASK_ID } from './task-identity'
 
 export type TaskLink = {
@@ -13,6 +13,8 @@ export type TaskLink = {
   archived: boolean
   createdAt?: string
   updatedAt?: string
+  managed?: true
+  lastTurnEndedAt?: string
 }
 
 type LinkTask = {
@@ -23,6 +25,7 @@ type LinkTask = {
   runId?: unknown
   createdAt?: unknown
   updatedAt?: unknown
+  managed?: unknown
 }
 type Overlay = { link: TaskLink; clearBothPools: boolean }
 type Pools = Map<boolean, TaskLink>
@@ -38,21 +41,26 @@ function sameLink(a: TaskLink | undefined, b: TaskLink): boolean {
     a.status === b.status &&
     a.createdAt === b.createdAt &&
     a.updatedAt === b.updatedAt &&
+    a.managed === b.managed &&
+    a.lastTurnEndedAt === b.lastTurnEndedAt &&
     a.archived === b.archived
 }
 
-function linkFields(task: LinkTask, id: string): Pick<TaskLink, 'title' | 'status' | 'createdAt' | 'updatedAt'> {
+function linkFields(task: LinkTask, id: string): Omit<TaskLink, 'id' | 'projectSlug' | 'archived'> {
   if (!TASK_ID.test(id)) throw new Error(`invalid task filename id: ${id}`)
   if (task.id !== undefined && task.id !== id)
     throw new Error(`task id does not match filename: ${String(task.id)} != ${id}`)
   if (typeof task.title !== 'string') throw new Error(`task ${id} has no title`)
   const status = publicTaskStatus(task as LinkTask & { status?: string })
   if (!status) throw new Error(`task ${id} has no status`)
+  const lastTurnEndedAt = lastRideEnd(task)
   return {
     title: task.title,
     status,
     ...(typeof task.createdAt === 'string' ? { createdAt: task.createdAt } : {}),
     ...(typeof task.updatedAt === 'string' ? { updatedAt: task.updatedAt } : {}),
+    ...(task.managed === true ? { managed: true as const } : {}),
+    ...(lastTurnEndedAt ? { lastTurnEndedAt } : {}),
   }
 }
 

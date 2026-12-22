@@ -46,6 +46,7 @@ import {
   attributedPrompt,
   armScheduledRelaunch,
   isSealedRun,
+  lastRideEnd,
   openRide,
   pushUserItem,
   pushEventItem,
@@ -482,7 +483,7 @@ async function recordParentView(
 ): Promise<void> {
   if (viewer.kind !== 'task' || viewer.slug !== project.slug) return
   if (viewer.id !== child.spawnedBy) return
-  const endedAt = child.rides?.filter((r) => r.endedAt).at(-1)?.endedAt
+  const endedAt = lastRideEnd(child)
   if (!endedAt) return
   await mutateTask(path.join(project.dataDir, `${viewer.id}.json`), (t) => {
     markChildrenSeen(t, { [child.id]: endedAt })

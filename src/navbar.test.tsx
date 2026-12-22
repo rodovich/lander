@@ -4,6 +4,7 @@ import type { FlowTelemetry } from './api'
 import { pageTitle } from './format'
 import { Navbar, type Panel } from './navbar'
 import type { Project } from './types'
+import type { ProjectActivity } from './useProjectActivity'
 
 const P = (path: string): Project => ({
   path,
@@ -34,12 +35,14 @@ describe('Navbar', () => {
     panel: Panel | null = null,
     error: string | null = null,
     telemetry: FlowTelemetry = {},
+    activity = new Map<string, ProjectActivity>(),
   ) =>
     renderToStaticMarkup(
       <Navbar
         projects={THREE}
         project={project}
         setProject={() => {}}
+        activity={activity}
         panel={panel}
         onTogglePanel={() => {}}
         error={error}
@@ -68,6 +71,14 @@ describe('Navbar', () => {
     expect(html.match(/role="radio"/g)).toHaveLength(3)
     expect(html.match(/aria-checked="true"/g)).toHaveLength(1)
     expect(html).toMatch(/aria-checked="true"[^>]*>beta</)
+  })
+
+  it('dots the projects with new activity, by its status', () => {
+    expect(render('beta')).not.toContain('unseen-dot')
+    const html = render('beta', null, null, {}, new Map([['alpha', 'wedged'], ['gamma', 'paced']]))
+    expect(html).toContain('>alpha<span class="unseen-dot corner wedged"')
+    expect(html).toContain('>beta</button>')
+    expect(html).toContain('>gamma<span class="unseen-dot corner paced"')
   })
 
   it('presses only the open panel’s button', () => {

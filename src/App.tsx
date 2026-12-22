@@ -19,6 +19,7 @@ import { NO_GRANTS, taskGrants } from './taskMeta'
 import { buildTaskRows } from './taskRows'
 import type { ConversationMatch } from '../shared/conversationSearch'
 import { buildTimeline } from '../shared/timeline'
+import { useProjectActivity } from './useProjectActivity'
 import { useReadMarker, useViewingState } from './useReadMarker'
 import { useTaskActions } from './useTaskActions'
 import { useTaskData } from './useTaskData'
@@ -235,6 +236,7 @@ export function App() {
   // Advance the open task's read marker over whatever has stayed read for the
   // dwell.
   useReadMarker({ current, readUpTo, tabActive, markSeen })
+  const activity = useProjectActivity({ taskLinks, project, tabActive })
 
   // What the reader has opened on the open task's timeline, shared by the
   // timeline that draws it and the header's copy, which writes out what's showing.
@@ -284,6 +286,7 @@ export function App() {
           projects={projects}
           project={project}
           setProject={setProject}
+          activity={activity}
           panel={panel}
           onTogglePanel={togglePanel}
           // One slot for both errors. An action's failure wins it while it is

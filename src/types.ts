@@ -397,9 +397,9 @@ export type ChangedFile = {
 // cross-project list knows which project's API to hit for each task.
 export type TaskWithProject = Task & { projectSlug: string }
 
-// The compact global projection used only for resolving task references. It is
-// deliberately independent of Task: the link poll never carries conversations,
-// permissions, or telemetry.
+// The compact global projection used for resolving task references and for the
+// navbar's activity dots. It is deliberately independent of Task: the link poll
+// never carries conversations, permissions, or telemetry.
 export type TaskLink = {
   id: string
   projectSlug: string
@@ -408,6 +408,8 @@ export type TaskLink = {
   archived: boolean
   createdAt?: string
   updatedAt?: string
+  managed?: true
+  lastTurnEndedAt?: string
 }
 
 export type Project = {

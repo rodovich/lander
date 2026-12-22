@@ -4,6 +4,7 @@ import type { FlowTelemetry } from './api'
 import { SegmentedControl } from './segmentedControl'
 import { UsageButton } from './telemetry'
 import type { Project } from './types'
+import type { ProjectActivity } from './useProjectActivity'
 
 // The panels the navbar's buttons open in the detail pane, in place of a task.
 export type Panel = 'stats' | 'watchers'
@@ -17,6 +18,7 @@ export const Navbar = memo(function Navbar({
   projects,
   project,
   setProject,
+  activity,
   panel,
   onTogglePanel,
   error,
@@ -25,6 +27,7 @@ export const Navbar = memo(function Navbar({
   projects: Project[]
   project: string
   setProject: (slug: string) => void
+  activity: Map<string, ProjectActivity>
   panel: Panel | null
   onTogglePanel: (panel: Panel) => void
   error: string | null
@@ -39,11 +42,27 @@ export const Navbar = memo(function Navbar({
             label="Project"
             value={project}
             onChange={setProject}
-            options={projects.map((p) => ({
-              value: p.slug,
-              label: lastPathComponent(p.path),
-              title: p.path,
-            }))}
+            options={projects.map((p) => {
+              const status = activity.get(p.slug)
+              return {
+                value: p.slug,
+                label: (
+                  <>
+                    {lastPathComponent(p.path)}
+                    {status && (
+                      <span
+                        className={`unseen-dot corner ${status}`}
+                        role="img"
+                        aria-label={
+                          status === 'wedged' ? 'New activity in a wedged task' : 'New activity'
+                        }
+                      />
+                    )}
+                  </>
+                ),
+                title: p.path,
+              }
+            })}
           />
         )}
         {error && (

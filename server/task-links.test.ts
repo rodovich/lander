@@ -114,6 +114,30 @@ describe('TaskLinkIndex', () => {
     expect(updated.etag).not.toBe(dated.etag)
   })
 
+  it('carries when the last turn ended, and whether the task is managed', async () => {
+    const ended = {
+      id: 'r1',
+      startedAt: '2026-10-28T15:00:00.000Z',
+      endedAt: '2026-10-28T15:05:00.000Z',
+    }
+    const open = { id: 'r2', startedAt: '2026-10-28T16:00:00.000Z' }
+    const task = { title: 'Child', status: 'paced', managed: true }
+    await write(project.dataDir, 'task', { ...task, rides: [ended, open] })
+    const index = new TaskLinkIndex([project])
+    const first = await index.snapshot()
+    expect(first.links[0]).toMatchObject({ managed: true, lastTurnEndedAt: ended.endedAt })
+
+    const endedAt = '2026-10-28T16:05:00.000Z'
+    index.observeWrite(path.join(project.dataDir, 'task.json'), {
+      id: 'task',
+      ...task,
+      rides: [ended, { ...open, endedAt }],
+    })
+    const second = await index.snapshot()
+    expect(second.links[0].lastTurnEndedAt).toBe(endedAt)
+    expect(second.etag).not.toBe(first.etag)
+  })
+
   it('does not return to task files after the index is warm', async () => {
     await write(project.dataDir, 'task', {
       title: 'Durable snapshot',

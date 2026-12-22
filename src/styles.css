@@ -137,6 +137,7 @@ body.embed-preview-page {
 }
 
 .segmented-option {
+  position: relative;
   flex-shrink: 0;
   padding: 4px 12px;
   border: none;
@@ -151,6 +152,10 @@ body.embed-preview-page {
 
 .segmented-option:hover {
   background: var(--selected);
+  color: var(--fg);
+}
+
+.segmented-option:has(.unseen-dot) {
   color: var(--fg);
 }
 
@@ -453,6 +458,15 @@ body.embed-preview-page {
   height: 8px;
   border-radius: 50%;
   background: var(--tone, var(--muted));
+}
+
+/* Out of the flow, so a label doesn't move as its dot comes and goes. */
+.unseen-dot.corner {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
 }
 
 /* A Starred-section row: one line, centered on the kebab. */
