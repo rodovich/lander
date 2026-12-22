@@ -2,7 +2,7 @@
 // said, kept per test under the run directory global-setup.ts creates.
 
 import { spawn } from 'node:child_process'
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { TestRunner, expect, inject } from 'vitest'
 
@@ -54,3 +54,21 @@ export const recordingSpawn = ((cmd: string, args: readonly string[], opts: obje
   child.stderr?.on('data', (d: Buffer) => appendFileSync(`${base}.stderr`, d))
   return child
 }) as typeof spawn
+
+export function parseJsonl(text: string): Record<string, any>[] {
+  return text.split('\n').flatMap((line) => {
+    try {
+      return [JSON.parse(line)]
+    } catch {
+      return []
+    }
+  })
+}
+
+// The events of every `cli` child so far in this test file. A child streams
+// JSONL only when its arguments ask for it.
+export function recordedEvents(cli: string): Record<string, any>[] {
+  return globSync(path.join(testFileOutputDir(), '*', `*-${cli}.stdout`))
+    .filter((file) => /"(--json|stream-json)"/.test(readFileSync(file.replace(/stdout$/, 'argv.json'), 'utf8')))
+    .flatMap((file) => parseJsonl(readFileSync(file, 'utf8')))
+}

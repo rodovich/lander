@@ -88,6 +88,35 @@ await describeCli('claude', 'claude contract', () => {
     }))
   })
 
+  // Without the deadline, the daemon's idle window would stop a turn that is
+  // only waiting for its background command.
+  modelIt('gives the run a deadline while a background command outlives the turn', async () => {
+    const turn = await driveLive(flow, {
+      root: scratchDir({ git: true }),
+      allow: ['Bash(sleep *)'],
+      prompt:
+        'Call Bash once with command "sleep 15", run_in_background true and timeout 60000. Then ' +
+        'reply "started" and end your turn at once, without waiting or using any other tools.',
+    })
+    expect(turn.result.exitCode, turn.result.stderr).toBe(0)
+    const deadlines = turn.events.flatMap((e) => (e.kind === 'waiting' ? [e.until] : []))
+    expect(deadlines).toEqual([expect.any(Number), null])
+  })
+
+  modelIt('shows a compaction with the context size before and after it', async () => {
+    const root = scratchDir({ git: true })
+    const first = await driveLive(flow, { root, prompt: 'Reply with exactly: ok. Use no tools.' })
+    const compacted = await driveLive(flow, { root, prior: first.task, prompt: '/compact' })
+    expect(compacted.result.exitCode, compacted.result.stderr).toBe(0)
+    const items = (compacted.task.items as Item[]).filter((it) => it.kind === 'context')
+    expect(items).toEqual([expect.objectContaining({
+      action: 'compaction',
+      trigger: 'manual',
+      beforeTokens: expect.any(Number),
+      afterTokens: expect.any(Number),
+    })])
+  })
+
   // The grant flow end to end: a refused call is folded as blocked with the rule
   // the UI offers, and a task holding that rule gets the same call through.
   modelIt('blocks a refused call, and the rule it offers lets the call through', async () => {

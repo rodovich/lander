@@ -4,9 +4,10 @@
 
 import { rmSync } from 'node:fs'
 import { expect } from 'vitest'
-import { agyProjectFile, agyUsageBody, readAgyUsage } from '../daemon/flows/agy'
+import { agyProjectFile, agyUsageBody, onGrant as grantAgyRule, readAgyUsage } from '../daemon/flows/agy'
 import { codexUsageBody, readCodexRateLimits } from '../daemon/flows/codex'
 import { claudeUsageBody, readClaudeUsage, type UsageBody } from '../server/usage'
+import type { ToolItem } from '../server/tasks'
 import type { LiveTurn } from './live'
 
 export type FlowContract = {
@@ -26,6 +27,16 @@ export type FlowContract = {
   // Asserts what checkWindows cannot see through the parser: a renamed field
   // the parser would read as absent or zero, or which window is which.
   checkRawUsage?(raw: any): void
+  // Permits `echo` commands in `root`, where the CLI would otherwise refuse them.
+  grantEcho?(root: string): Promise<void>
+  // The rows the task should hold after a turn that runs `echo activity-probe`,
+  // creates `created`, and changes "banana" to "cherry" in `edited`. They carry
+  // as much as the CLI streams: only Claude sends an edit's content.
+  activityRows(paths: { created: string; edited: string }): Partial<ToolItem>[]
+  // The rows after a turn that starts one subagent, whose prompt asks for the
+  // reply WORKER_MARKER.
+  subagentRows: Partial<ToolItem>[]
+  imageRow(file: string): Partial<ToolItem>
   // Removes what the flow registered outside `root` for a turn there, such as
   // agy's project file.
   cleanup?(root: string): void
@@ -75,6 +86,22 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
         if (raw[key] !== null) expect(raw[key].utilization).toEqual(expect.any(Number))
       }
     },
+    activityRows: ({ created, edited }) => [
+      { name: 'Bash', input: 'echo activity-probe', rule: 'Bash(echo activity-probe)', output: 'activity-probe' },
+      {
+        name: 'Write', input: created, rule: `Write(/${created})`,
+        edits: [{ old: '', new: expect.stringContaining('fresh') }],
+      },
+      {
+        name: 'Edit', input: edited, rule: `Edit(/${edited})`,
+        edits: [{ old: expect.stringContaining('banana'), new: expect.stringContaining('cherry') }],
+      },
+    ],
+    subagentRows: [{
+      name: 'Agent', input: expect.stringMatching(/\S/),
+      inputFull: expect.stringContaining('WORKER'), output: expect.stringContaining('WORKER_MARKER'),
+    }],
+    imageRow: (file) => ({ name: 'Read', input: file }),
   },
 
   codex: {
@@ -91,6 +118,18 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
       expect(raw.rateLimits.primary.windowDurationMins).toBe(300)
       expect(raw.rateLimits.secondary.windowDurationMins).toBe(10080)
     },
+    activityRows: ({ created, edited }) => [
+      { name: 'command_execution', input: 'echo activity-probe', output: 'activity-probe' },
+      { name: 'file_change', input: `add ${created}` },
+      { name: 'file_change', input: `update ${edited}` },
+    ],
+    // Codex leaves the prompt and the subagent's reply out of its stream.
+    subagentRows: [
+      { name: 'collab_tool_call', input: 'spawn_agent' },
+      { name: 'collab_tool_call', input: 'wait' },
+    ],
+    // The stream doesn't say which image.
+    imageRow: () => ({ name: 'tool_call', input: 'view_image' }),
   },
 
   agy: {
@@ -105,6 +144,20 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
       for (const id of ['gemini-5h', 'gemini-weekly'])
         expect(buckets.find((b: any) => b.id === id)?.remaining_fraction).toEqual(expect.any(Number))
     },
+    grantEcho: (root) => grantAgyRule(undefined, { projectPath: root, rule: 'command(echo)' }),
+    activityRows: ({ created, edited }) => [
+      {
+        name: 'run_command', input: 'echo activity-probe',
+        rule: 'command(echo activity-probe)', output: 'activity-probe',
+      },
+      { name: 'write_file', input: created, rule: `write_file(${created})` },
+      { name: 'edit_file', input: edited, rule: `write_file(${edited})` },
+    ],
+    subagentRows: [{
+      name: 'invoke_subagent', input: expect.stringMatching(/\S/),
+      inputFull: expect.stringContaining('WORKER'), output: 'Started',
+    }],
+    imageRow: (file) => ({ name: 'read_file', input: file, rule: `read_file(${file})` }),
     cleanup: (root) => rmSync(agyProjectFile(root), { force: true }),
   },
 }

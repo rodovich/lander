@@ -7,6 +7,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest'
 import { runAssist, type AssistProvider } from '../daemon/assist'
 import { materializeAttachments } from '../daemon/attachments'
 import { FLOW_MODULES } from '../daemon/flows'
+import type { ToolItem } from '../server/tasks'
 import type { UsageBody } from '../server/usage'
 import { BAD_MODEL, FLOW_CONTRACTS } from './flows'
 import {
@@ -17,6 +18,7 @@ import {
   modelIt,
   replyText,
   scratchDir,
+  toolRows,
   type LiveTurn,
 } from './live'
 import { recordingSpawn, saveOutput } from './output'
@@ -37,6 +39,13 @@ function checkWindows(body: UsageBody | null): void {
     expect(w.utilization).toEqual(expect.any(Number))
     if (w.utilization > 0) expect(Date.parse(w.resetsAt ?? '')).toBeGreaterThan(Date.now())
   }
+}
+
+// The turn may leave other rows as well: a model can look around first.
+function expectRows(turn: LiveTurn, rows: Partial<ToolItem>[]): void {
+  expect(toolRows(turn)).toEqual(
+    expect.arrayContaining(rows.map((row) => expect.objectContaining({ status: 'ok', ...row }))),
+  )
 }
 
 for (const name of Object.keys(FLOW_MODULES)) {
@@ -126,6 +135,38 @@ for (const name of Object.keys(FLOW_MODULES)) {
       expect(replyText(turn)).toMatch(/\S/)
     })
 
+    modelIt('shows a command, a new file and an edit as rows', async () => {
+      const dir = root()
+      const paths = { created: path.join(dir, 'new.txt'), edited: path.join(dir, 'fruit.txt') }
+      writeFileSync(paths.edited, 'apple\nbanana\n')
+      await contract.grantEcho?.(dir)
+      const turn = await driveLive(flow, {
+        root: dir,
+        prompt: [
+          'Do these steps in order, one tool call at a time:',
+          '1. Run exactly this shell command: echo activity-probe',
+          `2. Create ${paths.created} containing the line "fresh", with your file-writing tool rather than the shell.`,
+          `3. Read ${paths.edited}, then change "banana" to "cherry" in it, with your file-editing tool rather than the shell.`,
+          '4. Reply "done".',
+        ].join('\n'),
+      })
+      expect(turn.result.exitCode, turn.result.stderr).toBe(0)
+      expect(readFileSync(paths.edited, 'utf8')).toBe('apple\ncherry\n')
+      expectRows(turn, contract.activityRows(paths))
+    })
+
+    modelIt('shows a subagent the agent starts', async () => {
+      const turn = await driveLive(flow, {
+        root: root(),
+        prompt:
+          'Start exactly one subagent in the foreground. Its only task is to reply with the words ' +
+          'WORKER and MARKER joined by an underscore, using no tools. Wait for its report, then ' +
+          'reply "done". Use no other tools.',
+      })
+      expect(turn.result.exitCode, turn.result.stderr).toBe(0)
+      expectRows(turn, contract.subagentRows)
+    })
+
     // Asserted on the provider's answer rather than on onStatus, whose
     // usageStatus drops the reset of a window at 0%: what onStatus returns
     // depends on what the account has used.
@@ -170,6 +211,7 @@ for (const name of Object.keys(FLOW_MODULES)) {
       })
       expect(turn.result.exitCode, turn.result.stderr).toBe(0)
       expect(replyText(turn).toLowerCase()).toMatch(/\bred\b[\s\S]*\bcyan\b[\s\S]*\byellow\b/)
+      expectRows(turn, [contract.imageRow(path.join(materialized.filesDir, 'image'))])
     })
 
     // A one-shot that does not try the write passes vacuously; result.ok shows

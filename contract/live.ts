@@ -21,16 +21,17 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { TestRunner, describe, inject, it, onTestFinished, type TestContext } from 'vitest'
+import { TestRunner, describe, expect, inject, it, onTestFinished, type TestContext } from 'vitest'
 import type { MaterializedFiles } from '../daemon/attachments'
 import { createCtxRuntime, type Ctx, type TurnResult } from '../daemon/flows/ctx'
 import { applyEvents } from '../daemon/flows/testTask'
 import type { HostEvent } from '../daemon/host-protocol'
 import type { AttachmentRef, StartRunMessage } from '../server/protocol'
-import type { Ride } from '../server/tasks'
+import type { Item, Ride, ToolItem } from '../server/tasks'
 import { cliVersion } from '../flow/cli-version'
 import { readLastGreen } from './versions'
-import { recordingSpawn, saveChildOutput, saveOutput } from './output'
+import { parseJsonl, recordedEvents, recordingSpawn, saveChildOutput, saveOutput } from './output'
+import { streamKinds } from './stream-events'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 
@@ -66,7 +67,15 @@ export async function describeCli(cli: string, title: string, fn: () => void): P
   describe.skipIf(!version || unchanged)(
     `${title} (${version ?? 'not installed'})`,
     { meta: { cli, cliVersion: version } },
-    fn,
+    () => {
+      fn()
+      // Last, so it covers the output of every test above.
+      it('streams no event that lander neither reads nor skips on purpose', () => {
+        const { seen, unknown } = streamKinds(cli, recordedEvents(cli))
+        expect(seen.size, 'no recorded events to check').toBeGreaterThan(0)
+        expect(Object.fromEntries(unknown)).toEqual({})
+      })
+    },
   )
 }
 
@@ -213,6 +222,10 @@ export function replyText(turn: LiveTurn): string {
     .join('\n')
 }
 
+export function toolRows(turn: LiveTurn): ToolItem[] {
+  return ((turn.task.items ?? []) as Item[]).filter((it) => it.kind === 'tool')
+}
+
 export type JsonlRun = { lines: Record<string, any>[]; exit: number | null; stderr: string }
 
 export function runJsonl(cmd: string, args: string[], opts: { cwd: string; input?: string }): JsonlRun {
@@ -225,11 +238,5 @@ export function runJsonl(cmd: string, args: string[], opts: { cwd: string; input
     timeout: 170_000,
   })
   saveChildOutput(cmd, args, { stdout: r.stdout ?? '', stderr: r.stderr ?? '', stdin: opts.input })
-  const lines: Record<string, any>[] = []
-  for (const line of (r.stdout ?? '').split('\n')) {
-    try {
-      lines.push(JSON.parse(line))
-    } catch {}
-  }
-  return { lines, exit: r.status, stderr: r.stderr ?? '' }
+  return { lines: parseJsonl(r.stdout ?? ''), exit: r.status, stderr: r.stderr ?? '' }
 }

@@ -51,16 +51,31 @@ handling of it from then on.
 `flows.contract.ts` runs the same checks against every flow in `FLOW_MODULES`,
 built the way the daemon builds it: resume with context, a lost session, usage
 accounting, the recorded model, a failed turn's exit, a non-git project, the
-usage windows, LANDER.md delivery, image attachments, and the `runAssist`
-write clamp. What differs per flow (the no-tools instruction, how to pick a
-missing model, the usage response's shape) lives in that flow's entry in
-`flows.ts`, which the suite requires for every bundled flow. Adding a flow means
+usage windows, LANDER.md delivery, image attachments, the rows for commands,
+file edits and subagents, and the `runAssist` write clamp. What differs per flow
+(the no-tools instruction, how to pick a missing model, the usage response's
+shape, the rows) lives in that flow's entry in `flows.ts`, which the suite
+requires for every bundled flow. Adding a flow means
 adding its entry; adding a capability every flow has means adding a check here,
 not in one flow's file.
 
 `claude.contract.ts`, `codex.contract.ts` and `agy.contract.ts` hold the checks
 for one CLI's own mechanics: Claude's hooks and subagents, Codex's strict
 config and sandbox, agy's permission refusals and checkpoints.
+
+## Every suite checks that lander knows the events its CLI sent
+
+The reducers skip an event they don't recognize, so a CLI that adds or renames
+one would leave rows out of tasks with nothing failing. `describeCli` therefore
+ends each suite with a test that reads every stream the suite recorded and fails
+on an event missing from `stream-events.ts`. When it fails, teach the flow to
+read the event and add it to that CLI's `read` list, or add it to `skipped` if
+tasks don't need to show it.
+
+That test can't see a change inside an event lander knows, such as a renamed
+tool or field. The shared checks that run a command, edit files, start a
+subagent and open an image cover that by asserting the rows the task ends up
+with, as far as each CLI streams the details.
 
 ## Writing one
 

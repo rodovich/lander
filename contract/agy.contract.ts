@@ -353,6 +353,7 @@ await describeCli('agy', 'agy contract', () => {
     const kill = items.find((it) => it.kind === 'tool' && it.name === 'manage_task')
     expect(kill).toMatchObject({ status: 'ok' })
     expect(kill?.output).toContain('cancelled')
+    expect(turn.events.flatMap((e) => (e.kind === 'command-running' ? [e.running] : []))).toEqual([true, false])
   })
 })
 
