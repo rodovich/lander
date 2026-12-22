@@ -1,8 +1,11 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, type UserConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { localhostCert, WEB_PORT } from './webOrigin'
 import { framePolicy } from './widget/viteFramePolicy'
 import { widgetScript } from './widget/viteWidgetScript'
+
+const DATA_DIR = fileURLToPath(new URL('./data', import.meta.url))
 
 // Serve the dev UI over HTTPS when the localhost cert/key are present under
 // data/ssl (symlinks to easel's shared self-signed cert; gitignored via data/).
@@ -26,6 +29,9 @@ export function webConfig(api = 'http://localhost:6181'): UserConfig {
       // Modules served here carry the UI token inlined, and Vite's default lets
       // any page on a localhost origin read them.
       cors: false,
+      watch: {
+        ignored: [`${DATA_DIR}/**`],
+      },
       proxy: {
         '/api': api,
       },
