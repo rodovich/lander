@@ -20,6 +20,7 @@ import {
 } from './daemon'
 import { clearAnnouncedFlows } from './flows'
 import type { RevivedMarker, ScheduledRide } from './protocol'
+import { drainMutationLocks } from './store'
 import {
   AT,
   type Raw,
@@ -517,6 +518,8 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
         const deadline = Date.now() + 10_000
         while ((await readRaw(id)).runId && Date.now() < deadline)
           await new Promise((r) => setImmediate(r))
+        // A write reaches the file before writesDuring's observer.
+        await drainMutationLocks()
       }))
     } finally {
       vi.useRealTimers()
