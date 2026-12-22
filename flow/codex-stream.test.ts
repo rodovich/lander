@@ -282,8 +282,8 @@ describe('Codex stream reducer', () => {
     ])
   })
 
-  // Not observed from 0.154 — its spawns bypass this item — but the schema
-  // carries them, so they read through when Codex fills them in.
+  // Not observed as of 0.179, which leaves both empty, but the schema carries
+  // them, so they read through when Codex fills them in.
   it('shows a multi-agent call’s prompt and its agents’ closing states', () => {
     const [use] = reduceCodexStreamLine(
       JSON.stringify({
@@ -319,6 +319,22 @@ describe('Codex stream reducer', () => {
       AT,
     ).steps
     expect(result).toMatchObject({ text: 'completed: 42 files', isError: false })
+  })
+
+  // The items codex-cli 0.179.0 sends when it opens an image.
+  it('shows a call Codex reports by name alone, but not the exec that wraps it', () => {
+    const line = (type: string, id: string, tool: string) =>
+      JSON.stringify({ type, item: { id, type: 'tool_call', tool } })
+    const steps = [
+      line('item.started', 'item_1', 'exec'),
+      line('item.started', 'item_2', 'view_image'),
+      line('item.completed', 'item_2', 'view_image'),
+      line('item.completed', 'item_1', 'exec'),
+    ].flatMap((l) => reduceCodexStreamLine(l, AT).steps)
+    expect(steps).toEqual([
+      { kind: 'tool_use', tool: 'tool_call', input: 'view_image', toolUseId: 'item_2', createdAt: AT },
+      { kind: 'tool_result', text: '', toolUseId: 'item_2', isError: false, createdAt: AT },
+    ])
   })
 
   // Captured from codex-cli 0.154.0 with a deprecated feature flag: the notice

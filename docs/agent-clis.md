@@ -207,21 +207,24 @@ showed the 5-hour window at 100%, the reading the retry ask's reset time comes
 from.
 
 **Stream coverage.** The reducer handles text replies, command executions, file
-changes, web searches, MCP calls, sub-agent waits, failed commands and turns,
-and token usage. Chips are named by the stream item's `type`
+changes, web searches, MCP calls, sub-agent launches and waits, failed commands
+and turns, and token usage. Chips are named by the stream item's `type`
 (`command_execution`, `file_change`, `web_search`, `mcp_tool_call`,
-`collab_tool_call`, `error`), and the input carries whatever else the item says:
-an MCP call's server and tool, or a sub-agent call's `tool` and prompt. An
-`error` item is a non-fatal notice (a config warning, deprecation, or model
+`collab_tool_call`, `tool_call`, `error`), and the input carries whatever else
+the item says: an MCP call's server and tool, or a sub-agent call's `tool` and
+prompt. A `tool_call` (0.178.0 and later) gives only a tool's name, such as
+`view_image`, and not whether it failed; the reducer skips the `exec` ones, which
+wrap commands and patches that normally have their own items. An `error` item is a non-fatal notice (a config warning, deprecation, or model
 reroute) and doesn't count as the model having consumed the turn. The reducer
 reads only the fields of Codex's `exec_events.rs` schema.
 
 `exec --json` omits several things that Codex records elsewhere:
 
-- **Sub-agents.** As of 0.154.0 the only item is a `collab_tool_call` for each
-  `wait`, with its receivers and agent states empty. `spawn_agent`,
-  `send_message`, and the sub-agents' own activity emit nothing, so a Codex task
-  shows when it waited on sub-agents but not which ones or what they did.
+- **Sub-agents.** As of 0.179.0 `spawn_agent` and `wait` each send a
+  `collab_tool_call` with its prompt and agent states empty, and a
+  `sub_agent_activity` item doesn't say which sub-agent it is about. A Codex task
+  therefore shows when it started and waited on sub-agents, but not what they
+  were asked or what they did.
 - **Denied tool calls.** A shell call refused by the sandbox can return its error
   only inside the enclosing custom-tool result, without the
   `command_execution` item that ordinary failures emit. Neither the chip nor

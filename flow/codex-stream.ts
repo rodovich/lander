@@ -167,11 +167,18 @@ export function reduceCodexStreamLine(
             createdAt: at,
           })
         }
-      } else if (item.type === 'collab_tool_call') {
-        // A multi-agent call, its `tool` leading the input. As of Codex 0.154
-        // only `wait` reaches the public stream, with its prompt, receivers and
+      } else if (
+        item.type === 'collab_tool_call' ||
+        (item.type === 'tool_call' && item.tool !== 'exec')
+      ) {
+        // A multi-agent call, its `tool` leading the input. As of Codex 0.179
+        // `spawn_agent` and `wait` reach the public stream with their prompt and
         // agent states empty; the prompt and each agent's closing message are
         // shown whenever Codex fills them in.
+        //
+        // Or a `tool_call`, for a tool with no richer item, such as `view_image`.
+        // It has only the tool's name, not whether the call failed. `exec` wraps
+        // commands and patches, which normally have items of their own.
         const id = typeof item.id === 'string' ? item.id : undefined
         const tool = item.type
         if (ev.type === 'item.started') {
