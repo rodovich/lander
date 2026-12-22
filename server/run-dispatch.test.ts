@@ -51,7 +51,13 @@ import {
 describe('platform-kill wedge (daemon vanishes mid-run)', () => {
   let http: Server
   let ws: WebSocket
-  const received: { type: string; runId?: string; taskId?: string; project?: string }[] = []
+  const received: {
+    type: string
+    runId?: string
+    taskId?: string
+    project?: string
+    worktreeOf?: string
+  }[] = []
   // The platform-kill retry ask's prompts (index.ts PLATFORM_KILL_PROMPT_*) —
   // pinned here as the user-facing contract. The prompt states the kill rather
   // than asking about it: the options are the question, and the prompt stays
@@ -221,6 +227,28 @@ describe('platform-kill wedge (daemon vanishes mid-run)', () => {
     await releaseCheckoutIfAtRest(slug, `${p}-sharer`)
     await waitFor(() => released().includes(`${p}-owner`))
     expect(released()).toEqual([`${p}-control`, `${p}-owner`])
+  })
+
+  it("releases a landed task sharing a checkout, as well as the checkout's owner", async () => {
+    const released = () =>
+      received
+        .filter((m) => m.type === 'release-checkout' && m.taskId?.startsWith('share-'))
+        .map((m) => m.taskId)
+    await seed('share-owner', { status: 'landed' })
+    await seed('share-sharer', { worktreeOf: 'share-owner', status: 'landed' })
+    await seed('share-unlanded', { worktreeOf: 'share-owner' })
+    await seed('share-control', { status: 'landed' })
+    await releaseCheckoutIfAtRest(slug, 'share-unlanded')
+    await releaseCheckoutIfAtRest(slug, 'share-sharer')
+    // Sent after anything the checks above sent, on the same socket.
+    await releaseCheckoutIfAtRest(slug, 'share-control')
+    await waitFor(() => released().includes('share-control'))
+    expect(released()).not.toContain('share-unlanded')
+    expect(released().slice(-3)).toEqual(['share-sharer', 'share-owner', 'share-control'])
+    expect(
+      received.find((m) => m.type === 'release-checkout' && m.taskId === 'share-sharer')
+        ?.worktreeOf,
+    ).toBe('share-owner')
   })
 
   const landAsUser = (id: string) =>

@@ -32,13 +32,25 @@ export function spawnHostProcess(entry: string): ChildProcess {
 // host's group itself.
 export const HOST_STOP_GRACE_MS = 5_000
 
-export function signalProcessGroup(pid: number, signal: NodeJS.Signals): boolean {
+// Signal 0 sends nothing, and reports whether the group still has a member.
+export function signalProcessGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
   try {
     process.kill(-pid, signal)
     return true
   } catch {
     return false
   }
+}
+
+const GROUP_POLL_MS = 100
+
+export async function stopProcessGroups(groups: number[], graceMs: number): Promise<void> {
+  for (const g of groups) signalProcessGroup(g, 'SIGTERM')
+  const alive = (g: number) => signalProcessGroup(g, 0)
+  const deadline = Date.now() + graceMs
+  while (groups.some(alive) && Date.now() < deadline)
+    await new Promise((r) => setTimeout(r, GROUP_POLL_MS))
+  for (const g of groups.filter(alive)) signalProcessGroup(g, 'SIGKILL')
 }
 
 // SIGKILL a host's whole process group, falling back to the host alone when

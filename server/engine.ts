@@ -710,10 +710,22 @@ export async function releaseCheckoutIfAtRest(slug: string, id: string): Promise
     const live = await readTask(project.dataDir, id)
     const task = live ?? (await readTask(project.archiveDir, id))
     if (!task) return
-    // Its turn ending may be what the owner was waiting on.
-    if (task.worktreeOf) return await releaseCheckoutIfAtRest(slug, task.worktreeOf)
     const managerEnded = !!(await endedManager(project, task))
-    if (!checkoutReleasable(task, { archived: !live, managerEnded })) return
+    const done = checkoutReleasable(task, { archived: !live, managerEnded })
+    if (task.worktreeOf) {
+      // Sent before the owner's release below, which the daemon then holds
+      // until this task's processes have stopped.
+      if (done && !running.has(taskKey(slug, id)))
+        sendToDaemon({
+          type: 'release-checkout',
+          project: slug,
+          taskId: id,
+          worktreeOf: task.worktreeOf,
+        })
+      // Its turn ending may be what the owner was waiting on.
+      return await releaseCheckoutIfAtRest(slug, task.worktreeOf)
+    }
+    if (!done) return
     const sharing = (await readTasks(project.dataDir)).filter((t) => t.worktreeOf === id)
     // After the last await, so a turn that started meanwhile still holds it.
     // A sharing task's queued messages don't hold it: runTurn won't run them

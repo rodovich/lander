@@ -62,6 +62,7 @@ import { createRunManager, type RunManagerMessage, type RunPaths } from './run'
 import type { TaskApp } from './host-protocol'
 import { createDrain } from './drain'
 import { HOST_STOP_GRACE_MS } from './processes'
+import { stopTaskProcesses } from './task-processes'
 import { createWakeHold } from './power'
 import {
   materializeAttachments,
@@ -272,6 +273,18 @@ function prepareRun(msg: StartRunMessage, paths: RunPaths): Promise<void> | unde
   })
 }
 
+async function stopLeftovers(project: string, taskId: string, checkout?: string): Promise<void> {
+  try {
+    const { stopped, untagged } = await stopTaskProcesses(project, taskId, checkout)
+    for (const p of stopped)
+      console.log(`stopped ${project}/${taskId}'s leftover process ${p.pid}: ${p.command}`)
+    for (const p of untagged)
+      console.log(`not stopping process ${p.pid} in ${project}/${taskId}'s checkout: ${p.command}`)
+  } catch (e) {
+    console.error(`could not stop ${project}/${taskId}'s leftover processes:`, e)
+  }
+}
+
 // Removals in progress, counted by the drain like runs: a daemon on its way out
 // must not exit halfway through `git worktree remove`.
 let releasesHeld = 0
@@ -282,11 +295,16 @@ function releaseCheckout(msg: ReleaseCheckoutMessage): void {
   // Whatever the config says now: the path is ours either way, and turning a
   // project's worktrees off must not strand the ones it already has.
   releasesHeld++
-  void checkoutLock(checkoutKey(msg.project, msg.taskId), async () => {
+  void checkoutLock(checkoutKey(msg.project, msg.worktreeOf ?? msg.taskId), async () => {
+    if (msg.worktreeOf) {
+      await stopLeftovers(msg.project, msg.taskId)
+      return { removed: false }
+    }
     // Before cleanup, which may drop databases the app has open.
     await apps.stop(msg.project, msg.taskId).catch((e) => {
       console.error(`could not stop the app for ${msg.project}/${msg.taskId}:`, e)
     })
+    await stopLeftovers(msg.project, msg.taskId, existingCheckout(root, msg.taskId))
     return cleanUpAndRemoveCheckout(root, msg.taskId, projectOptions.cleanup(root))
   })
     .then(({ removed, cleanupError }) => {

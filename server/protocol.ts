@@ -271,15 +271,19 @@ export type WatcherRunResultMessage = {
 }
 
 // The task is done with its checkout — landed with nothing left to run against
-// it, or archived. The daemon runs the project's cleanup command and removes the
-// git worktree it manages for the task, if there is one; it owns whether there
-// is, so this is sent for any landing or archive and is a no-op otherwise.
+// it, or archived. The daemon stops the processes the task left running, then
+// runs the project's cleanup command and removes the git worktree it manages for
+// the task, if there is one; it owns whether there is, so this is sent for any
+// landing or archive.
 // Fire-and-forget: a lost one leaves the worktree and whatever its cleanup would
 // have torn down, until the task is landed or archived again.
 export type ReleaseCheckoutMessage = {
   type: 'release-checkout'
   project: string
   taskId: string
+  // Set for a task working in another task's checkout. The daemon only stops
+  // its processes, under the owner's checkout lock.
+  worktreeOf?: string
 }
 
 export type AppStatusMessage = {
