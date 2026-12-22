@@ -409,7 +409,7 @@ export type TaskLink = {
   createdAt?: string
   updatedAt?: string
   managed?: true
-  lastTurnEndedAt?: string
+  newsAt?: string
 }
 
 export type Project = {

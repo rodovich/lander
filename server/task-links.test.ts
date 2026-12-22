@@ -125,7 +125,7 @@ describe('TaskLinkIndex', () => {
     await write(project.dataDir, 'task', { ...task, rides: [ended, open] })
     const index = new TaskLinkIndex([project])
     const first = await index.snapshot()
-    expect(first.links[0]).toMatchObject({ managed: true, lastTurnEndedAt: ended.endedAt })
+    expect(first.links[0]).toMatchObject({ managed: true, newsAt: ended.endedAt })
 
     const endedAt = '2026-10-28T16:05:00.000Z'
     index.observeWrite(path.join(project.dataDir, 'task.json'), {
@@ -134,8 +134,31 @@ describe('TaskLinkIndex', () => {
       rides: [ended, { ...open, endedAt }],
     })
     const second = await index.snapshot()
-    expect(second.links[0].lastTurnEndedAt).toBe(endedAt)
+    expect(second.links[0].newsAt).toBe(endedAt)
     expect(second.etag).not.toBe(first.etag)
+  })
+
+  it('counts a wedge as news only while the task is wedged, and if later than its last turn', async () => {
+    const T = (minute: number) => new Date(Date.UTC(2026, 9, 28, 15, minute)).toISOString()
+    const wedge = (minute: number) => ({
+      id: `e${minute}`,
+      kind: 'event',
+      eventKind: 'wedged',
+      at: T(minute),
+    })
+    const rides = [{ id: 'r1', startedAt: T(0), endedAt: T(5) }]
+    const task = { title: 'Task', status: 'wedged', rides }
+    await write(project.dataDir, 'between', { ...task, items: [wedge(2), wedge(9)] })
+    await write(project.dataDir, 'midturn', { ...task, items: [wedge(4)] })
+    await write(project.dataDir, 'neverran', { ...task, rides: [], items: [wedge(1)] })
+    await write(project.dataDir, 'unwedged', { ...task, status: 'paced', items: [wedge(9)] })
+    const { links } = await new TaskLinkIndex([project]).snapshot()
+    expect(Object.fromEntries(links.map((l) => [l.id, l.newsAt]))).toEqual({
+      between: T(9),
+      midturn: T(5),
+      neverran: T(1),
+      unwedged: T(5),
+    })
   })
 
   it('does not return to task files after the index is warm', async () => {

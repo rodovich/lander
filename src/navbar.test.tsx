@@ -43,6 +43,7 @@ describe('Navbar', () => {
         project={project}
         setProject={() => {}}
         activity={activity}
+        markProjectViewed={() => {}}
         panel={panel}
         onTogglePanel={() => {}}
         error={error}

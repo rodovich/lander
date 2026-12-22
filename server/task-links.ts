@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { Project } from './projects'
 import { retainedProjection } from './store'
-import { lastRideEnd, publicTaskStatus, type Ride } from './tasks'
+import { eventItems, lastRideEnd, publicTaskStatus, type Item, type Ride } from './tasks'
 import { TASK_ID } from './task-identity'
 
 export type TaskLink = {
@@ -14,13 +14,16 @@ export type TaskLink = {
   createdAt?: string
   updatedAt?: string
   managed?: true
-  lastTurnEndedAt?: string
+  // When the last turn ended or, for a wedged task, when it wedged if that was
+  // later: a failing watch can wedge a task between turns.
+  newsAt?: string
 }
 
 type LinkTask = {
   id?: unknown
   title?: unknown
   status?: unknown
+  items?: Item[]
   rides?: Ride[]
   runId?: unknown
   createdAt?: unknown
@@ -42,8 +45,15 @@ function sameLink(a: TaskLink | undefined, b: TaskLink): boolean {
     a.createdAt === b.createdAt &&
     a.updatedAt === b.updatedAt &&
     a.managed === b.managed &&
-    a.lastTurnEndedAt === b.lastTurnEndedAt &&
+    a.newsAt === b.newsAt &&
     a.archived === b.archived
+}
+
+function newsAt(task: LinkTask): string | undefined {
+  const turnEnd = lastRideEnd(task)
+  if (task.status !== 'wedged') return turnEnd
+  const wedgedAt = eventItems(task).filter((e) => e.eventKind === 'wedged').at(-1)?.at
+  return wedgedAt && wedgedAt > (turnEnd ?? '') ? wedgedAt : turnEnd
 }
 
 function linkFields(task: LinkTask, id: string): Omit<TaskLink, 'id' | 'projectSlug' | 'archived'> {
@@ -53,14 +63,14 @@ function linkFields(task: LinkTask, id: string): Omit<TaskLink, 'id' | 'projectS
   if (typeof task.title !== 'string') throw new Error(`task ${id} has no title`)
   const status = publicTaskStatus(task as LinkTask & { status?: string })
   if (!status) throw new Error(`task ${id} has no status`)
-  const lastTurnEndedAt = lastRideEnd(task)
+  const news = newsAt(task)
   return {
     title: task.title,
     status,
     ...(typeof task.createdAt === 'string' ? { createdAt: task.createdAt } : {}),
     ...(typeof task.updatedAt === 'string' ? { updatedAt: task.updatedAt } : {}),
     ...(task.managed === true ? { managed: true as const } : {}),
-    ...(lastTurnEndedAt ? { lastTurnEndedAt } : {}),
+    ...(news ? { newsAt: news } : {}),
   }
 }
 

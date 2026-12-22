@@ -5,12 +5,14 @@ export function SegmentedControl<T extends string>({
   options,
   value,
   onChange,
+  onDoubleClick,
   label,
   className,
 }: {
   options: { value: T; label: React.ReactNode; title?: string }[]
   value: T
   onChange: (value: T) => void
+  onDoubleClick?: (value: T) => void
   // Names the group for assistive tech.
   label: string
   className?: string
@@ -50,6 +52,7 @@ export function SegmentedControl<T extends string>({
             title={o.title}
             className={'segmented-option' + (picked ? ' picked' : '')}
             onClick={() => onChange(o.value)}
+            onDoubleClick={() => onDoubleClick?.(o.value)}
           >
             {o.label}
           </button>

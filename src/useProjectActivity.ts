@@ -1,19 +1,19 @@
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { usePersistentState } from './hooks'
 import type { TaskLink } from './types'
 import { READ_DWELL_MS } from './useReadMarker'
 
 export type ProjectActivity = 'wedged' | 'paced'
 
-// How far each project has been viewed, by slug: the end of the latest turn it
-// had at the time. Server stamps, so they compare with turn ends directly.
+// How far each project has been viewed, by slug: its latest news at the time.
+// Server stamps, so they compare with a task's `newsAt` directly.
 type ViewedThrough = Record<string, string>
 
 const STORAGE_KEY = 'lander:projectsViewedThrough'
 
-// The projects with a turn that ended since they were last viewed, in an open
-// task the user follows directly; 'wedged' if any such task is wedged. All of a
-// never-viewed project's turns are new.
+// The projects with news since they were last viewed, or any at all if they never
+// were, in an open task the user follows directly; 'wedged' if any task with
+// such news is wedged.
 export function projectActivity(
   links: TaskLink[],
   viewed: ViewedThrough,
@@ -21,30 +21,33 @@ export function projectActivity(
   const activity = new Map<string, ProjectActivity>()
   for (const t of links) {
     if (t.archived || t.managed || t.status === 'landed') continue
-    if (!t.lastTurnEndedAt || t.lastTurnEndedAt <= (viewed[t.projectSlug] ?? '')) continue
+    if (!t.newsAt || t.newsAt <= (viewed[t.projectSlug] ?? '')) continue
     if (t.status === 'wedged') activity.set(t.projectSlug, 'wedged')
     else if (!activity.has(t.projectSlug)) activity.set(t.projectSlug, 'paced')
   }
   return activity
 }
 
-// The end of the project's latest turn, or '' before its first. Landed tasks
+// The time of the project's latest news, or '' if it has none. Landed tasks
 // count, so reopening one doesn't make a turn from before the last view new.
-export function latestTurnEnd(links: TaskLink[], project: string): string {
+export function latestNews(links: TaskLink[], project: string): string {
   let latest = ''
   for (const t of links)
-    if (t.projectSlug === project && t.lastTurnEndedAt && t.lastTurnEndedAt > latest)
-      latest = t.lastTurnEndedAt
+    if (t.projectSlug === project && t.newsAt && t.newsAt > latest) latest = t.newsAt
   return latest
 }
 
-// Each project's activity. The open project's clears once its latest turn has
-// been there for the read dwell with the tab active.
+// Each project's activity. The open project's clears once its latest news has
+// been there for the read dwell with the tab active; markProjectViewed clears
+// any project's at once.
 export function useProjectActivity(opts: {
   taskLinks: TaskLink[]
   project: string
   tabActive: boolean
-}): Map<string, ProjectActivity> {
+}): {
+  activity: Map<string, ProjectActivity>
+  markProjectViewed: (slug: string) => void
+} {
   const { taskLinks, project, tabActive } = opts
   const [viewed, setViewed] = usePersistentState<ViewedThrough>(STORAGE_KEY, {})
 
@@ -58,7 +61,7 @@ export function useProjectActivity(opts: {
     return () => window.removeEventListener('storage', onStorage)
   }, [setViewed])
 
-  const latest = useMemo(() => latestTurnEnd(taskLinks, project), [taskLinks, project])
+  const latest = useMemo(() => latestNews(taskLinks, project), [taskLinks, project])
   const unviewed = latest > (viewed[project] ?? '')
   useEffect(() => {
     if (!unviewed || !tabActive) return
@@ -69,5 +72,11 @@ export function useProjectActivity(opts: {
     return () => clearTimeout(timer)
   }, [project, latest, unviewed, tabActive, setViewed])
 
-  return useMemo(() => projectActivity(taskLinks, viewed), [taskLinks, viewed])
+  const activity = useMemo(() => projectActivity(taskLinks, viewed), [taskLinks, viewed])
+  const markProjectViewed = useCallback(
+    (slug: string) =>
+      setViewed((prev) => ({ ...prev, [slug]: latestNews(taskLinks, slug) })),
+    [taskLinks, setViewed],
+  )
+  return { activity, markProjectViewed }
 }

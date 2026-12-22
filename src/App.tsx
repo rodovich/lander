@@ -236,7 +236,7 @@ export function App() {
   // Advance the open task's read marker over whatever has stayed read for the
   // dwell.
   useReadMarker({ current, readUpTo, tabActive, markSeen })
-  const activity = useProjectActivity({ taskLinks, project, tabActive })
+  const { activity, markProjectViewed } = useProjectActivity({ taskLinks, project, tabActive })
 
   // What the reader has opened on the open task's timeline, shared by the
   // timeline that draws it and the header's copy, which writes out what's showing.
@@ -287,6 +287,7 @@ export function App() {
           project={project}
           setProject={setProject}
           activity={activity}
+          markProjectViewed={markProjectViewed}
           panel={panel}
           onTogglePanel={togglePanel}
           // One slot for both errors. An action's failure wins it while it is

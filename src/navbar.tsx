@@ -19,6 +19,7 @@ export const Navbar = memo(function Navbar({
   project,
   setProject,
   activity,
+  markProjectViewed,
   panel,
   onTogglePanel,
   error,
@@ -28,6 +29,7 @@ export const Navbar = memo(function Navbar({
   project: string
   setProject: (slug: string) => void
   activity: Map<string, ProjectActivity>
+  markProjectViewed: (slug: string) => void
   panel: Panel | null
   onTogglePanel: (panel: Panel) => void
   error: string | null
@@ -42,6 +44,7 @@ export const Navbar = memo(function Navbar({
             label="Project"
             value={project}
             onChange={setProject}
+            onDoubleClick={markProjectViewed}
             options={projects.map((p) => {
               const status = activity.get(p.slug)
               return {
