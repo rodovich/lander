@@ -601,6 +601,7 @@ async function reduceAgy(
     if (pendingText !== undefined) {
       flushCheckpoint()
       const text = texts.get(pendingText) ?? ''
+      texts.delete(pendingText)
       if (text) {
         lastText = text
         ctx.emit.message(text, { group: responseGroups.get(pendingText) })
@@ -683,6 +684,7 @@ async function reduceAgy(
           ctx.emit.meter({ usage: liveUsage })
         }
         if (event.text_delta || stepUsage) producedOutput = true
+        if (event.state === 'DONE') flushText()
       } else if (event.step_type === 'tool' || event.step_type === 'subagent') {
         flushCheckpoint()
         flushText()

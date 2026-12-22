@@ -1162,6 +1162,17 @@ it('ignores a stale result.error when a turn completes or reprompts past an earl
   expect(failedAtRefusal.result.exitCode).toBe(3)
 })
 
+it('shows a finished message at once, not when the next step arrives', async () => {
+  const driven = await driveFlow(fixture([
+    [init('conv-wait'), subagentStep(2), response(3, 'Waiting for the subagent.')],
+    [response(5, 'It reported.'), result({ response: 'Waiting for the subagent.It reported.' })],
+  ]), flow())
+  const texts = driven.events.flatMap((e) => e.kind === 'update'
+    ? [(e.steps ?? []).filter((s) => s.kind === 'text').map((s) => s.text)]
+    : [])
+  expect(texts.filter((t) => t.length)).toEqual([['Waiting for the subagent.'], ['It reported.']])
+})
+
 it('emits intermediate text, terminal tool errors, and does not duplicate concatenated result.response', async () => {
   const g = fixture([[
     event('step_update', { step_index: 1, step_type: 'agent_response', text_delta: 'Checking' }),
